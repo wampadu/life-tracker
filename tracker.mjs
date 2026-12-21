@@ -569,7 +569,7 @@ window.addEventListener('storage',event=>{
   if(fitnessToken)requestFitnessSync(true);
   else updateFitnessSyncMessage('Connect Fitness Studio to resume automatic sync.');
 });
-setInterval(()=>{if(!document.hidden)requestFitnessSync();},20000);
+setInterval(()=>{if(!document.hidden)requestFitnessSync();},300000);
 function importedMealList(imported,id) {
   const items=imported.filter(meal=>mealSlot(meal.type)===id);
   return items.length?`<div class="imported-meals"><strong>My Fitness Studio</strong><ul>${items.map(({name,portion})=>`<li>${esc(name)}${portion?' · '+esc(portion):''}</li>`).join('')}</ul></div>`:'';

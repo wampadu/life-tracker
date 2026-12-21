@@ -925,17 +925,47 @@ function yearControls() {
 function insightDates(){return insightsTab==='Yearly'?months.flatMap((_,i)=>daysOfMonth(yearKey(selected)+'-'+String(i+1).padStart(2,'0'))):insightsTab==='Monthly'?daysOfMonth(monthKey(selected)):weekOf(selected);}
 const mealLabels={breakfast:'Breakfast',lunch:'Lunch',dinner:'Dinner',drinks:'Drinks or snacks',other:'Other'};
 function mealHistoryRow(row){return `<div class="meal-review-day"><button type="button" class="button text-button" data-action="open-day" data-value="${row.date}">${esc(pretty(row.date,{weekday:'short',month:'short',day:'numeric'}))}</button><div>${row.foods.map(({id,manual,food})=>`<div class="meal-review-slot"><strong>${mealLabels[id]}</strong>${manual?`<p>${esc(manual)}</p>`:''}${food.length?`<ul>${food.map(x=>`<li>${esc(x.name)}${x.portion?' · '+esc(x.portion):''}</li>`).join('')}</ul>`:''}</div>`).join('')}<small class="meal-review-note">${mainMeals.filter(id=>row.slots[id]==='skipped').map(id=>mealLabels[id]).join(', ')}${mainMeals.some(id=>row.slots[id]==='skipped')?' skipped':''}</small></div></div>`;}
+let mealHistoryMonth='',mealHistoryWeek=0;
+function mealHistoryWeeks(dates){
+  const weeks=[];
+  for(const date of dates){
+    const start=weekOf(date)[0];
+    if(!weeks.length||weeks[weeks.length-1].start!==start)weeks.push({start,dates:[]});
+    weeks[weeks.length-1].dates.push(date);
+  }
+  return weeks;
+}
+function monthlyMealHistory(dates,history){
+  const period=monthKey(dates[0]),weeks=mealHistoryWeeks(dates);
+  if(mealHistoryMonth!==period){
+    mealHistoryMonth=period;
+    const initial=history[0]?.date??selected;
+    mealHistoryWeek=Math.max(0,weeks.findIndex(w=>w.dates.includes(initial)));
+  }
+  mealHistoryWeek=Math.max(0,Math.min(weeks.length-1,mealHistoryWeek));
+  const week=weeks[mealHistoryWeek].dates,rows=history.filter(row=>week.includes(row.date));
+  return `<div class="meal-week-nav"><button class="icon-button" type="button" data-action="meal-history-week" data-value="-1" aria-label="Previous food history week" ${mealHistoryWeek===0?'disabled':''}>${icon('left',18)}</button><div><strong>${shortDate(week[0])} – ${shortDate(week[week.length-1])}</strong><small>Week ${mealHistoryWeek+1} of ${weeks.length}</small></div><button class="icon-button" type="button" data-action="meal-history-week" data-value="1" aria-label="Next food history week" ${mealHistoryWeek===weeks.length-1?'disabled':''}>${icon('right',18)}</button></div>${rows.length?`<div class="meal-history">${rows.map(mealHistoryRow).join('')}</div>`:'<p class="empty">No food entries for this week.</p>'}`;
+}
+function habitInsights(dates){
+  const days=dates.filter(date=>date<=today()).map(date=>({date,active:activeHabits(data,date),logged:dailyProgress(data,date).logged,checks:entry(data,date).habits??{}}));
+  // Exclude unlogged days from completion rates, as in the monthly habit history grid.
+  const rows=data.habits.filter(habit=>days.some(day=>day.active.includes(habit))).map(habit=>{
+    const eligible=days.filter(day=>day.logged&&day.active.includes(habit));
+    const completed=eligible.filter(day=>day.checks[habit.id]===true).length;
+    return {habit,completed,logged:eligible.length,percent:eligible.length?Math.round(completed/eligible.length*100):null};
+  });
+  return `<section class="card panel habit-insights">${section('Individual habit insights','Completion rates use logged habit days only. Future, unlogged and inactive days are excluded.')}${rows.length?`<div class="habit-insight-list">${rows.map(({habit,completed,logged,percent})=>`<div class="habit-insight-row" data-habit-insight="${esc(habit.id)}"><span class="habit-icon">${icon(habit.icon,18)}</span><div class="habit-insight-main"><strong>${esc(habit.name)}</strong><small>${logged?completed+' of '+logged+' logged days':'No check-ins yet'}</small><div class="progress-track" role="progressbar" aria-label="${esc(habit.name+' completion')}" ${percent===null?'':'aria-valuenow="'+percent+'"'}><span style="width:${percent??0}%"></span></div></div><strong class="habit-insight-rate">${percent===null?'—':percent+'%'}</strong></div>`).join('')}</div>`:'<p class="empty">No habits active during this period.</p>'}</section>`;
+}
 function mealInsightsBody(dates,yearly=false){
 const v=mealReview(data,dates),total=v.eaten+v.skipped,pct=total?Math.round(v.eaten/total*100):0;
-const groups=yearly?months.map((name,i)=>({name,dates:daysOfMonth(yearKey(selected)+'-'+String(i+1).padStart(2,'0'))})):null;
 return `<div class="meal-kpis">${[['Meals eaten',v.eaten],['Meals skipped',v.skipped],['Days with food logged',v.daysWithFood],['All 3 meals eaten',v.fullDays]].map(([label,n])=>`<div><span>${label}</span><strong>${n}</strong></div>`).join('')}</div>
 <div class="meal-ratio"><div><span>Meal completion</span><strong>${total?pct+'%':'—'}</strong></div><div class="meal-ratio-track"><i style="width:${pct}%"></i></div><small>${v.eaten} eaten · ${v.skipped} skipped · ${v.unknown} unknown meal slots</small></div>
 <div class="table-scroll meal-stat-table" tabindex="0"><table><thead><tr><th>Meal</th><th>Eaten</th><th>Skipped</th><th>Unknown</th></tr></thead><tbody>${mainMeals.map(id=>`<tr><th scope="row">${mealLabels[id]}</th><td>${v.slots[id].eaten}</td><td>${v.slots[id].skipped}</td><td>${v.slots[id].unknown}</td></tr>`).join('')}<tr><th>Total</th><td><strong>${v.eaten}</strong></td><td><strong>${v.skipped}</strong></td><td>${v.unknown}</td></tr></tbody></table></div>
 <dl class="metric-pairs meal-extra"><div><dt>Days with drinks or snacks</dt><dd>${v.snacks}</dd></div><div><dt>Fitness Studio food entries</dt><dd>${v.syncedItems}</dd></div><div><dt>Manually logged meal slots</dt><dd>${v.manualSlots}</dd></div></dl>
 <p class="meal-review-note">Counts are meal slots, not food items. Empty meals on tracked dates are inferred as skipped unless overridden. Untracked and future dates are not counted as skipped.</p>
-${groups?`<h3 class="section-divider">Meal totals by month</h3><div class="table-scroll" tabindex="0"><table><thead><tr><th>Month</th><th>Eaten</th><th>Skipped</th><th>Food days</th><th>Snack days</th></tr></thead><tbody>${groups.map(({name,dates})=>{const a=mealReview(data,dates);return `<tr><th scope="row">${name.slice(0,3)}</th><td>${a.eaten}</td><td>${a.skipped}</td><td>${a.daysWithFood}</td><td>${a.snacks}</td></tr>`;}).join('')}</tbody><tfoot><tr><th>Total</th><td>${v.eaten}</td><td>${v.skipped}</td><td>${v.daysWithFood}</td><td>${v.snacks}</td></tr></tfoot></table></div>`:''}
-<h3 class="section-divider">Most frequently logged foods</h3>${v.topFoods.length?`<div class="food-frequency">${v.topFoods.slice(0,10).map(x=>`<div><span>${esc(x.name)}</span><strong>${x.days}d</strong><div class="food-frequency-bar"><i style="width:${Math.round(x.days/v.topFoods[0].days*100)}%"></i></div></div>`).join('')}</div><p class="meal-review-note">Based on distinct days in Fitness Studio; manual entries are shown below.</p>`:'<p class="empty">No synced foods for this period.</p>'}
-${yearly?'':`<h3 class="section-divider">What you ate</h3>${v.history.length?`<div class="meal-history">${v.history.map(mealHistoryRow).join('')}</div>`:'<p class="empty">No food entries for this period yet.</p>'}`}`;
+
+<h3 class="section-divider">Most frequently logged foods</h3>${v.topFoods.length?`<div class="food-frequency">${v.topFoods.slice(0,10).map(x=>`<div><span>${esc(x.name)}</span><strong>${x.days}d</strong><div class="food-frequency-bar"><i style="width:${Math.round(x.days/v.topFoods[0].days*100)}%"></i></div></div>`).join('')}</div><p class="meal-review-note">Based on distinct days in Fitness Studio.${yearly?'':' Manual entries are shown below.'}</p>`:'<p class="empty">No synced foods for this period.</p>'}
+${yearly?'':`<h3 class="section-divider">What you ate</h3><div data-food-history>${insightsTab==='Monthly'?monthlyMealHistory(dates,v.history):v.history.length?`<div class="meal-history">${v.history.map(mealHistoryRow).join('')}</div>`:'<p class="empty">No food entries for this period yet.</p>'}</div>`}`;
 }
 function mealInsights(dates,yearly=false){return `<section class="card panel meal-review">${section('Meals & nutrition review','Review meal consistency, skipped meals and the foods you logged.')}<div data-meal-review>${mealInsightsBody(dates,yearly)}</div></section>`;}
 function annual() {
@@ -952,6 +982,7 @@ function annual() {
       const p=periodProgress(data,dates);
       return `<button type="button" class="year-bar" data-action="open-month" data-value="${dates[0]}" aria-label="${months[index]}, ${p.days?p.percent+'% complete':'no check-ins'}"><strong>${p.days?p.percent+'%':'—'}</strong><span class="year-stack ${p.days?'logged':''}" style="--value:${p.percent}%;"><i></i></span><span>${months[index].slice(0,3)}</span></button>`;
     }).join('')}</div><div class="annual-legend"><span><i class="legend logged"></i> Completed</span><span><i class="legend partial"></i> Incomplete</span><span><i class="legend"></i> No check-ins</span></div></section>
+    ${habitInsights(yearDates)}
     <section class="card panel tracker-panel">${section('Average wellness metrics','Year averages use all recorded daily values for each metric; missing days are excluded.')}
     <div class="table-scroll" tabindex="0" aria-label="Scrollable annual wellness metrics"><table><thead><tr><th scope="col">Metric</th><th scope="col" class="year-average">Year average</th>${months.map(month=>`<th scope="col">${month.slice(0,3)}</th>`).join('')}</tr></thead><tbody>${metrics.map(([id,label,,,,unit])=>{const yearly=average(data,yearDates,id);return `<tr><th scope="row">${label}</th><td class="year-average">${yearly===null?'—':yearly+(unit?' '+unit:'')}</td>${dateGroups.map(dates=>{const value=average(data,dates,id); return `<td>${value===null?'—':value+(unit?' '+unit:'')}</td>`;}).join('')}</tr>`;}).join('')}</tbody></table></div></section>${mealInsights(yearDates,true)}`;
 }
@@ -983,6 +1014,7 @@ function insights() {
       </div>
       <section class="card panel chart-card">${section('Habit progress','Completion by day. Tap a bar to open that log.')}${chart(dates)}
       <div class="chart-footer"><span><i class="legend logged"></i> Completion</span><span><i class="legend"></i> No check-in</span></div></section>
+      ${insightsTab==='Monthly'?habitInsights(dates):''}
       <div class="dashboard-grid insights-detail">
         <section class="card panel">${section('Wellness averages','Averages use days with a value.')}
         ${metrics.length?`<dl class="metric-pairs">${metrics.map(([id,label,,,,unit])=>`<div><dt>${label}</dt><dd>${average(data,dates,id)}${unit?' '+unit:''}</dd></div>`).join('')}</dl>`:'<p class="empty">Log wellness entries to see your averages.</p>'}</section>
@@ -1200,6 +1232,14 @@ document.addEventListener('click', event=>{
     case 'shift-month': selected=changeMonthDate(Number(value)); render(); break;
     case 'shift-year': selected=changeMonthDate(Number(value)*12); render(); break;
     case 'insights-tab': insightsTab=value; render(); break;
+    case 'meal-history-week': {
+      if(page!=='insights'||insightsTab!=='Monthly')break;
+      const direction=Number(value);if(![-1,1].includes(direction))break;
+      mealHistoryWeek+=direction;
+      const dates=insightDates(),target=content.querySelector('[data-food-history]');
+      if(target){target.innerHTML=monthlyMealHistory(dates,mealReview(data,dates).history);const next=target.querySelector('[data-value="'+direction+'"]');if(next&&!next.disabled)next.focus({preventScroll:true});}
+      break;
+    }
     case 'goal-tab': if(['Daily','Weekly','Monthly','Quarterly','Yearly'].includes(value)){goalTab=value; render(); window.scrollTo(0,0);} break;
     case 'save-check-in':
       ensureDay().checkedIn=true;

@@ -431,3 +431,9 @@ dialog::backdrop { background: var(--palette-132a2070,#132a2070); }
 .theme-caption{font-size:.82rem;color:var(--muted);margin-top:4px}
 
 .custom-color-picker{display:grid;grid-template-columns:minmax(85px,.8fr) minmax(0,1.2fr);gap:12px;margin:12px 0 8px}.custom-color-picker input[type=color]{width:100%;height:44px;min-height:44px;cursor:pointer;padding:4px;background:var(--surface)}.custom-color-picker input[type=color]::-webkit-color-swatch{border:0;border-radius:5px}.custom-color-picker input[type=color]::-moz-color-swatch{border:0;border-radius:5px}.custom-color-picker input[aria-invalid=true]{border-color:#a84a42}.theme-color-actions{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:18px}.theme-color-actions .button{min-height:34px}.custom-color-picker #theme-hex-code{font-family:ui-monospace,monospace;letter-spacing:.02em;text-transform:uppercase}
+
+/* Sticky subnavigation must follow the real header size, including inside PowerNet. */
+html{scroll-padding-top:calc(var(--tracker-header-height,63px) + var(--tracker-jump-height,0px) + 8px);scroll-padding-bottom:76px}
+.log-jump{top:var(--tracker-header-height,63px);z-index:4;overflow-x:auto;overflow-y:hidden;flex-wrap:nowrap;overscroll-behavior-inline:contain;background:var(--base);isolation:isolate}
+.log-jump a{flex:0 0 auto;white-space:nowrap}
+.log-panel input,.log-panel textarea{scroll-margin-block:4px}

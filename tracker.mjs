@@ -957,13 +957,26 @@ function alignHabitHistory(){
   const header=grid.querySelector('thead')?.getBoundingClientRect().height??0;
   grid.scrollTop=Math.max(0,grid.scrollTop+row.getBoundingClientRect().top-grid.getBoundingClientRect().top-header-4);
 }
+function updateStickyOffsets(){
+  const root=document.documentElement;
+  const head=header.getBoundingClientRect().height;
+  const jump=content.querySelector('.log-jump');
+  root.style.setProperty('--tracker-header-height',head+'px');
+  root.style.setProperty('--tracker-jump-height',(jump?.getBoundingClientRect().height??0)+'px');
+}
+const stickyObserver=new ResizeObserver(updateStickyOffsets);
+stickyObserver.observe(header);
+window.addEventListener('resize',updateStickyOffsets);
 function render(){
+  const oldJump=content.querySelector('.log-jump');if(oldJump)stickyObserver.unobserve(oldJump);
   applyColorTheme();
   renderShell();
   const old=content.querySelector('.habit-history'),left=old?.scrollLeft??0,top=old?.scrollTop??0;
   const same=!!old&&renderedGridDate===selected&&page==='checkin';
   content.innerHTML=({checkin,goals,insights})[page]();
   initBannerArtwork();
+  const jump=content.querySelector('.log-jump');if(jump)stickyObserver.observe(jump);
+  updateStickyOffsets();
   const grid=content.querySelector('.habit-history');
   if(grid){grid.scrollLeft=left;if(same)grid.scrollTop=top;else alignHabitHistory();renderedGridDate=selected;}else renderedGridDate='';
 }

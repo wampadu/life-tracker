@@ -3,7 +3,7 @@ import {
   months, yearlyCategories, wellness, nutrition, journalFields,
   today, dateAt, key, shift, monthKey, yearKey, pretty, daysOfMonth, weekOf, newState,
   entry, activeHabits, dailyProgress, periodProgress, average, hasJournal, validState, cycleFlows, cycleLog, cycleEstimate, fitnessMealEntries, syncFitnessMeals, mealText, mealSlot, hasLoggedMeal, mealStatus, markMealSync, mealReview
-} from './tracker-model.mjs?v=meal-review-3';
+} from './tracker-model.mjs?v=ongoing-notes-1';
 
 const icons = {
   home:'<rect x="3" y="3" width="7" height="7" rx="1.3"/><rect x="14" y="3" width="7" height="7" rx="1.3"/><rect x="14" y="14" width="7" height="7" rx="1.3"/><rect x="3" y="14" width="7" height="7" rx="1.3"/>',
@@ -814,12 +814,20 @@ function monthlyLog() {
         return `<td>${eligible.length?Math.round(count/eligible.length*100)+'%':'—'}</td>`;
       }).join('')}</tr></tfoot></table></div>`:'<p class="empty">No habits were active this month.</p>'}</section>`;
 }
+function ongoingNotesValue(){
+  if(typeof data.ongoingNotes==='string')return data.ongoingNotes;
+  for(const date of Object.keys(data.days).sort().reverse()){
+    const value=data.days[date].journal?.reflection;
+    if(typeof value==='string'&&value.trim())return value;
+  }
+  return '';
+}
 function journal() {
   const log = entry(data,selected).journal ?? {};
   const entries = Object.keys(data.days).filter(value=>monthKey(value)===monthKey(selected)&&(hasJournal(data.days[value]) || getLayout().fields.some(item=>item.section==='journal' && data.days[value].custom?.[item.id]))).sort().reverse();
   return `<section class="card panel log-panel" id="log-journal" tabindex="-1">${section('Time tracker and journal','Record how you spent the day and reflect on it.')}
     <div class="fields journal-fields"><div class="field-stack">${journalFields.slice(0,3).filter(([id])=>fieldVisible(id)).map(([id,label,hint])=>field(label,id,log[id],{path:'journal',textarea:true,hint,placeholder:'What did you do?'})).join('')}</div>
-    <div class="field-stack">${journalFields.slice(3).filter(([id])=>fieldVisible(id)).map(([id,label])=>field(label,id,log[id],{path:'journal',textarea:true,rows:id==='reflection'?5:3,placeholder:'Write here…'})).join('')}</div></div>
+    <div class="field-stack">${journalFields.slice(3).filter(([id])=>id!=='reflection'&&fieldVisible(id)).map(([id,label])=>field(label,id,log[id],{path:'journal',textarea:true,rows:id==='thoughts'?5:3,placeholder:'Write here…'})).join('')}${typeof log.reflection==='string'&&log.reflection.trim()?`<details><summary>Previous journal entry for this date</summary><p class="goal-description">${esc(log.reflection)}</p></details>`:''}${fieldVisible('reflection')?field('Ongoing notes','ongoingNotes',ongoingNotesValue(),{path:'ongoing-notes',textarea:true,rows:6,hint:'Shared across all dates. Changes save automatically.',placeholder:'Keep notes you want to carry forward…'}):''}</div></div>
     ${customFields('journal',entry(data,selected))}
     ${entries.length?`<h3 class="section-divider">Recent journal entries</h3><div class="entries">${entries.map(value=>button(shortDate(value),'open-journal','journal','button secondary','data-value="'+value+'"')).join('')}</div>`:''}</section>`;
 }
@@ -1098,6 +1106,7 @@ function mergeHistory(raw) {
     const next=structuredClone(data);
     const own=(o,k)=>Object.hasOwn(o,k);
     const stats={days:0,fields:0,goals:0,tasks:0};
+    if(typeof incoming.ongoingNotes==='string'&&typeof next.ongoingNotes!=='string'){next.ongoingNotes=incoming.ongoingNotes;stats.fields++;}
     for(const habit of incoming.habits)if(!next.habits.some(h=>h.id===habit.id))next.habits.push(habit);
     for(const [date,source] of Object.entries(incoming.days)){
       const target=next.days[date]??={};
@@ -1248,6 +1257,10 @@ document.addEventListener('input', event=>{
     return;
   }
   if (!group || control.type==='checkbox') return;
+  if(group==='ongoing-notes'){
+    data.ongoingNotes=control.value;
+    save();return;
+  }
   if (group==='intention') {
     if (control.value.trim()) data.intentions[monthKey(selected)]=control.value;
     else delete data.intentions[monthKey(selected)];

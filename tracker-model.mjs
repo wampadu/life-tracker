@@ -18,8 +18,8 @@ export const wellness = [
 export const nutrition = [['breakfast','Breakfast'],['lunch','Lunch'],['dinner','Dinner'],['drinks','Drinks or snacks']];
 export const journalFields = [
   ['morning','Morning','6:00 AM – noon'],['afternoon','Afternoon','Noon – 4:00 PM'],
-  ['evening','Evening','4:00 PM – 10:00 PM'],['thoughts','Notes and thoughts'],
-  ['encouragement','Encouragement'],['reflection','Journal']
+  ['evening','Evening','4:00 PM – 10:00 PM'],['thoughts','Notes, thoughts & journal'],
+  ['encouragement','Encouragement'],['reflection','Ongoing notes']
 ];
 export const today = () => {
   const date = new Intl.DateTimeFormat('en', {timeZone:'America/Toronto', year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts();
@@ -137,6 +137,7 @@ export function validState(data) {
     && record(data.tasks) && Object.values(data.tasks).every(list => Array.isArray(list) && list.every(item))
     && Array.isArray(data.goals) && data.goals.every(goal => item(goal) && Array.isArray(goal.steps) && goal.steps.every(item))
     && record(data.intentions) && Object.values(data.intentions).every(value => typeof value === 'string')
+    && (data.ongoingNotes === undefined || typeof data.ongoingNotes === 'string')
     && (data.logLayout === undefined || validLayout(data.logLayout,record))
     && (data.cycleSettings === undefined || (record(data.cycleSettings)
       && (data.cycleSettings.typicalLength === undefined || validCycleLength(data.cycleSettings.typicalLength))));

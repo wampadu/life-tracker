@@ -224,9 +224,64 @@ function customFields(sectionId,day,habitId='') {
     ? field(item.name,item.id,day.custom?.[item.id],{path:'custom',textarea:true,rows:2})
     : ratingCard(item.id,item.name,day.custom?.[item.id],item.kind==='scale5'?5:10,'custom')).join('')}</div>`;
 }
+const bannerImage = value => typeof value==='string' && value.length<=800000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(value) ? value : '';
+function bannerTitle() {
+  return typeof data.logBanner?.title==='string' ? data.logBanner.title.trim().slice(0,100) || 'Daily log' : 'Daily log';
+}
+function editBanner() {
+  const image=bannerImage(data.logBanner?.image);
+  openDialog('Customize banner',`<p class="modal-note">Change the Daily log title and background picture. These settings apply to all dates and are saved on this device.</p>
+    ${field('Banner title','title',data.logBanner?.title,{placeholder:'Daily log'})}
+    ${image?`<img class="banner-preview" src="${esc(image)}" alt="Current banner picture"><label class="observation"><input class="checkbox" type="checkbox" name="removeImage"> Remove picture</label>`:''}
+    <label class="field"><span>Choose a picture</span><input type="file" name="bannerPicture" accept="image/*"><small>Choose a photo from your device. It will be resized automatically and included in your local backups.</small></label>
+    ${modalActions()}`,'banner-form');
+}
+async function compressBannerPicture(file) {
+  if (!file.type.startsWith('image/')) throw new Error('Choose an image file.');
+  const url=URL.createObjectURL(file);
+  try {
+    const image=new Image();
+    image.src=url;
+    await image.decode();
+    const scale=Math.min(1,1400/image.naturalWidth,1000/image.naturalHeight);
+    const canvas=document.createElement('canvas');
+    canvas.width=Math.max(1,Math.round(image.naturalWidth*scale));
+    canvas.height=Math.max(1,Math.round(image.naturalHeight*scale));
+    const ctx=canvas.getContext('2d');
+    ctx.fillStyle='#ffffff';ctx.fillRect(0,0,canvas.width,canvas.height);
+    ctx.drawImage(image,0,0,canvas.width,canvas.height);
+    for (const quality of [.82,.65,.45,.25]) {
+      const result=canvas.toDataURL('image/jpeg',quality);
+      if (bannerImage(result)) return result;
+    }
+    throw new Error('Picture is too large. Choose a smaller image.');
+  } finally { URL.revokeObjectURL(url); }
+}
+async function saveBanner(form,fields) {
+  const submit=form.querySelector('[type="submit"]');
+  if (submit.disabled) return;
+  submit.disabled=true;
+  try {
+    let image=fields.removeImage?'':bannerImage(data.logBanner?.image);
+    if (fields.bannerPicture?.size) image=await compressBannerPicture(fields.bannerPicture);
+    if (!form.isConnected || !dialog.open) return;
+    const title=String(fields.title??'').trim().slice(0,100);
+    const previous=data.logBanner;
+    if (title||image) data.logBanner={title,image};
+    else delete data.logBanner;
+    if (!save()) {
+      if (previous===undefined) delete data.logBanner; else data.logBanner=previous;
+      return;
+    }
+    dialog.close();
+    render();
+    toast('Banner saved.');
+  } catch(error) { toast(error.message || 'Could not open this picture.'); }
+  finally { submit.disabled=false; }
+}
 function customizeLog() {
   const items=logSections();
-  openDialog('Customize Daily log',`<div class="task-list">${items.map(([id,name])=>`<div class="task-row"><div class="manage-name"><strong>${esc(name)}</strong>${sectionVisible(id)?'':'<small>Hidden</small>'}</div>${button('Edit '+name,'edit-log-section','','button secondary','data-value="'+esc(id)+'"')}</div>`).join('')}</div>
+  openDialog('Customize Daily log',`<div class="task-list"><div class="task-row"><div class="manage-name"><strong>Banner</strong><small>Title and background picture</small></div>${button('Edit banner','edit-banner','edit')}</div>${items.map(([id,name])=>`<div class="task-row"><div class="manage-name"><strong>${esc(name)}</strong>${sectionVisible(id)?'':'<small>Hidden</small>'}</div>${button('Edit '+name,'edit-log-section','','button secondary','data-value="'+esc(id)+'"')}</div>`).join('')}</div>
   <div class="modal-actions">${button('Add section','new-log-section','plus','button primary')}${button('Done','close-dialog')}</div>`);
 }
 function editLogSection(id) {
@@ -301,10 +356,12 @@ function checkin() {
     meals:()=>mealPanel(day),
     cycle:()=>`<section class="card panel log-panel cycle-panel" id="log-cycle" tabindex="-1"><div data-cycle-panel>${cyclePanel()}</div>${customFields('cycle',day)}</section>`,
   };
-  return `<section class="hero log-hero" aria-label="Daily log">
+  const image=bannerImage(data.logBanner?.image);
+  return `<section class="hero log-hero ${image?'has-banner-image':''}" aria-label="${esc(bannerTitle())}">
+    ${image?`<img class="banner-picture" src="${esc(image)}" alt=""><div class="banner-shade" aria-hidden="true"></div>`:'' }
     <div class="hero-art" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><span class="art-dot"></span><span class="art-spark">${icon('spark',31)}</span></div>
     <div class="hero-content"><span class="hero-date">${icon('sun',16)} ${esc(pretty(selected,{weekday:'long',month:'long',day:'numeric'}))}</span>
-      <h1>Daily log</h1><p id="hero-intention" ${intention?'':'hidden'}>${esc(intention)}</p></div>
+      <h1>${esc(bannerTitle())}</h1><p id="hero-intention" ${intention?'':'hidden'}>${esc(intention)}</p></div>
     ${button('Customize','customize-log','settings','button hero-customize')}</section>
     ${dayPicker()}
     <nav class="log-jump" aria-label="Daily log sections">${sections.map(([id,label])=>`<a href="#log-${id}" data-action="jump" data-value="log-${id}">${esc(label)}</a>`).join('')}</nav>
@@ -338,6 +395,7 @@ function updateFitnessView() {
     content.querySelectorAll('[data-fitness-meals]').forEach(container=>{
       container.innerHTML=importedMealList(imported,container.dataset.fitnessMeals);
     });
+    updateMealSkipView();
     content.querySelectorAll('.date-option').forEach(button=>{
       const hasEntry=Object.values(entry(data,button.dataset.value))
         .some(value=>typeof value==='object' && value!==null ? Object.keys(value).length : Boolean(value));
@@ -346,7 +404,9 @@ function updateFitnessView() {
     });
   } else if (page==='insights') {
     const count=content.querySelector('[data-drinks-count]');
-    if (count) count.textContent=drinksOrSnacksDays(insightsTab==='Monthly'?daysOfMonth(monthKey(selected)):weekOf(selected));
+    const dates=insightsTab==='Monthly'?daysOfMonth(monthKey(selected)):weekOf(selected);
+    if (count) count.textContent=drinksOrSnacksDays(dates);
+    content.querySelectorAll('[data-skip-count]').forEach(el=>{el.textContent=dates.filter(date=>mealSkipped(entry(data,date),el.dataset.skipCount,date)).length;});
   }
 }
 function requestFitnessSync(force=false) {
@@ -417,15 +477,37 @@ function drinksOrSnacksDays(dates) {
     return Boolean(mealText(log,'drinks')?.trim() || fitnessMealEntries(log.fitnessMeals)?.some(item=>mealSlot(item.type)==='drinks'));
   }).length;
 }
+const mainMeals=['breakfast','lunch','dinner'];
+function hasMeal(day,id) {
+  return Boolean(String(mealText(day,id)??'').trim() || fitnessMealEntries(day.fitnessMeals)?.some(item=>mealSlot(item.type)===id));
+}
+function mealSkipped(day,id,date) {
+  if (hasMeal(day,id)) return false;
+  const explicit=day.observations?.[id+'Skipped'];
+  if (typeof explicit==='boolean') return explicit;
+  if (date>today()) return false;
+  const tracked=Object.entries(day).some(([group,value])=>group==='observations'
+    ? Object.entries(value??{}).some(([name,flag])=>!name.endsWith('Skipped') && Boolean(flag))
+    : value && (typeof value==='object'?Object.keys(value).length>0:true));
+  return date===today() || tracked;
+}
+function updateMealSkipView() {
+  const day=entry(data,selected);
+  content.querySelectorAll('[data-meal-skip]').forEach(control=>{
+    const id=control.dataset.mealSkip;
+    control.checked=mealSkipped(day,id,selected);
+    control.disabled=hasMeal(day,id);
+  });
+}
 function mealPanel(day) {
   const imported=fitnessMealEntries(day.fitnessMeals) ?? [];
   const importedList=id=>`<div data-fitness-meals="${id}">${importedMealList(imported,id)}</div>`;
   return `<section class="card panel log-panel" id="log-meals" tabindex="-1">
-    ${section('Meals and drinks','Log what you had or mark a meal as skipped.',button(fitnessToken?'Sync meals':'Connect Fitness Studio','import-fitness-meals','download'))}
+    ${section('Meals and drinks','Empty meals are automatically marked as skipped. Add food or uncheck to override.',button(fitnessToken?'Sync meals':'Connect Fitness Studio','import-fitness-meals','download'))}
     <p class="fitness-sync-status" data-fitness-sync-status role="status">${fitnessSyncMessage}</p>
     <div class="fields">${nutrition.filter(([id])=>fieldVisible(id)).map(([id,label])=>`<div class="meal-field">
       ${field(label,id,mealText(day,id),{path:'nutrition',placeholder:'Add '+label.toLowerCase()})}
-      ${['breakfast','lunch','dinner'].includes(id)?`<label class="observation"><input class="checkbox" type="checkbox" data-group="observations" name="${id}Skipped" ${day.observations?.[id+'Skipped']?'checked':''}> Mark as skipped</label>`:''}
+      ${mainMeals.includes(id)?`<label class="observation"><input class="checkbox" type="checkbox" data-group="observations" data-meal-skip="${id}" name="${id}Skipped" ${mealSkipped(day,id,selected)?'checked':''} ${hasMeal(day,id)?'disabled':''}> Mark as skipped</label>`:''}
       ${importedList(id)}</div>`).join('')}</div>
     ${importedList('other')}
     ${customFields('meals',day)}</section>`;
@@ -639,7 +721,7 @@ function insights() {
   const sleep=average(data,dates,'sleep');
   const water=average(data,dates,'water');
   const metrics=wellness.filter(([id])=>average(data,dates,id)!==null);
-  const mealStats=['breakfast','lunch','dinner'].map(meal=>[meal[0].toUpperCase()+meal.slice(1)+'s skipped',dates.filter(value=>entry(data,value).observations?.[meal+'Skipped']).length]);
+  const mealStats=mainMeals.map(meal=>[meal[0].toUpperCase()+meal.slice(1)+'s skipped',dates.filter(value=>mealSkipped(entry(data,value),meal,value)).length,meal]);
   mealStats.push(['Days with drinks or snacks',drinksOrSnacksDays(dates)]);
   return `${pageIntro('Insights',period,actions)}${tabstrip(['Weekly','Monthly','Yearly'],insightsTab,'insights-tab','Insight periods')}
     ${insightsTab==='Monthly'?`<section class="card panel">${section('Calendar','Choose a date to open its daily log.')}${calendar()}</section>`:''}
@@ -655,7 +737,7 @@ function insights() {
       <div class="dashboard-grid insights-detail">
         <section class="card panel">${section('Wellness averages','Averages use days with a value.')}
         ${metrics.length?`<dl class="metric-pairs">${metrics.map(([id,label,,,,unit])=>`<div><dt>${label}</dt><dd>${average(data,dates,id)}${unit?' '+unit:''}</dd></div>`).join('')}</dl>`:'<p class="empty">Log wellness entries to see your averages.</p>'}</section>
-        <section class="card panel">${section('Meals','Skipped meals and days with drinks or snacks.')}<dl class="metric-pairs">${mealStats.map(([label,count])=>`<div><dt>${label}</dt><dd ${label==='Days with drinks or snacks'?'data-drinks-count':''}>${count}</dd></div>`).join('')}</dl></section>
+        <section class="card panel">${section('Meals','Skipped meals and days with drinks or snacks.')}<dl class="metric-pairs">${mealStats.map(([label,count,meal])=>`<div><dt>${label}</dt><dd ${meal?'data-skip-count="'+meal+'"':'data-drinks-count'}>${count}</dd></div>`).join('')}</dl></section>
       </div>`}`;
 }
 
@@ -773,6 +855,7 @@ document.addEventListener('click', event=>{
       render(); break;
     case 'settings': settings(); break;
     case 'customize-log': customizeLog(); break;
+    case 'edit-banner': editBanner(); break;
     case 'edit-log-section': editLogSection(value); break;
     case 'new-log-section': editSectionName(value); break;
     case 'edit-log-field': editLogField(element.dataset.section,value); break;
@@ -835,14 +918,13 @@ document.addEventListener('input', event=>{
     if (!control.value.trim() && control.validity.valid) delete values[control.name];
     else if (control.checkValidity()) {
       values[control.name]=control.type==='number'?control.valueAsNumber:control.value;
-      if (group==='nutrition' && ['breakfast','lunch','dinner'].includes(control.name) && log.observations?.[control.name+'Skipped']) {
+      if (group==='nutrition' && mainMeals.includes(control.name) && log.observations) {
         delete log.observations[control.name+'Skipped'];
-        const skipped=content.querySelector('[name="'+control.name+'Skipped"]');
-        if (skipped) skipped.checked=false;
       }
     } else return;
   }
   save();
+  if (group==='nutrition') updateMealSkipView();
 });
 document.addEventListener('change', event=>{
   const control=event.target;
@@ -865,6 +947,10 @@ document.addEventListener('change', event=>{
   } else if (group==='observations') {
     const log=ensureDay();
     const observations=log.observations ??= {};
+    if (control.dataset.mealSkip) {
+      if (!hasMeal(log,control.dataset.mealSkip)) observations[control.name]=control.checked;
+      save(); updateMealSkipView(); return;
+    }
     if (control.checked) observations[control.name]=true;
     else delete observations[control.name];
     if (control.checked && control.name.endsWith('Skipped')) {
@@ -895,6 +981,7 @@ document.addEventListener('submit', event=>{
   const fields=Object.fromEntries(new FormData(form));
   const {id,list,goal}=fields;
   const formId=form.getAttribute('id');
+  if (formId==='banner-form') { void saveBanner(form,fields); return; }
   if (formId==='cycle-form') {
     const settings=data.cycleSettings ??= {};
     if (fields.length) settings.typicalLength=Number(fields.length);

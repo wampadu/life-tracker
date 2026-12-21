@@ -188,3 +188,52 @@ export function cycleEstimate(data, date) {
   }
   return {phase, phaseLogged:recorded.period, day, lastStart, next, ovulation, elapsed, length, starts, intervalCount:intervals.length};
 }
+
+export const mainMealSlots=['breakfast','lunch','dinner'];
+export function hasLoggedMeal(day,id){
+  return Boolean(String(mealText(day,id)??'').trim()||fitnessMealEntries(day.fitnessMeals)?.some(x=>mealSlot(x.type)===id));
+}
+export function mealStatus(day,id,date,through=today()){
+  if(hasLoggedMeal(day,id))return 'eaten';
+  if(date>through)return 'unknown';
+  const obs=day.observations??{},explicit=obs[id+'SkipOverride'];
+  if(typeof explicit==='boolean')return explicit?'skipped':'unknown';
+  if(obs[id+'Skipped']===true)return 'skipped';
+  const synced=day.mealSyncChecked===true||Array.isArray(day.fitnessMeals);
+  if(obs[id+'Skipped']===false&&!synced)return 'unknown';
+  const tracked=Object.entries(day).some(([group,value])=>group==='observations'?Object.entries(value??{}).some(([name,flag])=>!/(Skipped|SkipOverride)$/.test(name)&&Boolean(flag)):value&&(typeof value==='object'?Object.keys(value).length>0:true));
+  return date===through||tracked||synced?'skipped':'unknown';
+}
+export function markMealSync(data,through=today()){
+  let changed=false;
+  for(const date of new Set([through,...Object.keys(data.days).filter(d=>Array.isArray(data.days[d].fitnessMeals))])){
+    if(date>through)continue;
+    const day=data.days[date]??={};
+    if(day.mealSyncChecked!==true){day.mealSyncChecked=true;changed=true;}
+  }
+  return changed;
+}
+export function mealReview(data,dates,through=today()){
+  const slots=Object.fromEntries(mainMealSlots.map(id=>[id,{eaten:0,skipped:0,unknown:0}]));
+  let snacks=0,daysWithFood=0,fullDays=0,syncedItems=0,manualSlots=0;
+  const frequency=new Map(),history=[];
+  for(const date of dates){
+    if(date>through)continue;
+    const day=entry(data,date),imported=fitnessMealEntries(day.fitnessMeals)??[];
+    const row={date,slots:{},foods:[]};
+    for(const id of mainMealSlots){const status=mealStatus(day,id,date,through);slots[id][status]++;row.slots[id]=status;}
+    if(hasLoggedMeal(day,'drinks'))snacks++;
+    if(Object.values(row.slots).every(x=>x==='eaten'))fullDays++;
+    const seen=new Set();
+    for(const id of [...mainMealSlots,'drinks','other']){
+      const manual=id==='other'?'':String(mealText(day,id)??'').trim(),food=imported.filter(x=>mealSlot(x.type)===id);
+      if(manual)manualSlots++;
+      if(manual||food.length)row.foods.push({id,manual,food});
+      for(const f of food){const k=f.name.trim().toLowerCase().replace(/\s+/g,' ');if(seen.has(k))continue;seen.add(k);const old=frequency.get(k)??{name:f.name,days:0};old.days++;frequency.set(k,old);}
+    }
+    syncedItems+=imported.length;
+    if(row.foods.length){daysWithFood++;history.push(row);}
+  }
+  const sum=type=>mainMealSlots.reduce((n,id)=>n+slots[id][type],0);
+  return {slots,eaten:sum('eaten'),skipped:sum('skipped'),unknown:sum('unknown'),snacks,daysWithFood,fullDays,syncedItems,manualSlots,history:history.reverse(),topFoods:[...frequency.values()].sort((a,b)=>b.days-a.days||a.name.localeCompare(b.name))};
+}

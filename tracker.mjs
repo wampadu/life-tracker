@@ -1,8 +1,8 @@
 import {
   months, yearlyCategories, wellness, nutrition, journalFields,
   today, dateAt, key, shift, monthKey, yearKey, pretty, daysOfMonth, weekOf, newState,
-  entry, activeHabits, dailyProgress, periodProgress, average, hasJournal, validState, cycleFlows, cycleLog, cycleEstimate, fitnessMealEntries, syncFitnessMeals, mealText, mealSlot
-} from './tracker-model.mjs?v=65b7efa121';
+  entry, activeHabits, dailyProgress, periodProgress, average, hasJournal, validState, cycleFlows, cycleLog, cycleEstimate, fitnessMealEntries, syncFitnessMeals, mealText, mealSlot, hasLoggedMeal, mealStatus, markMealSync, mealReview
+} from './tracker-model.mjs?v=meal-review-3';
 
 const icons = {
   home:'<rect x="3" y="3" width="7" height="7" rx="1.3"/><rect x="14" y="3" width="7" height="7" rx="1.3"/><rect x="14" y="14" width="7" height="7" rx="1.3"/><rect x="3" y="14" width="7" height="7" rx="1.3"/>',
@@ -102,6 +102,7 @@ function go(view, date, sectionId) {
   else window.scrollTo(0,0);
 }
 function jumpTo(sectionId) {
+  if(sectionId==='log-monthly')alignHabitHistory();
   const target = document.getElementById(sectionId);
   target?.focus({preventScroll:true});
   target?.scrollIntoView({block:'start'});
@@ -150,7 +151,7 @@ function habitRows(limit=Infinity) {
 
 const field = (label,id,value,options={}) => {
   const hint = options.hint ? `<small>${esc(options.hint)}</small>` : '';
-  const attrs = options.path ? `data-group="${options.path}" name="${id}"` : `name="${id}"`;
+  const attrs = options.path ? `data-group="${options.path}" name="${id}" enterkeyhint="next"` : `name="${id}"`;
   const input = options.textarea ? `<textarea ${attrs} rows="${options.rows ?? 3}" maxlength="12000" placeholder="${esc(options.placeholder)}">${esc(value)}</textarea>`
     : `<input ${attrs} type="${options.type ?? 'text'}" ${options.type==='number' ? `min="${options.min}" max="${options.max}" step="${options.step ?? 1}"` : 'maxlength="300"'} placeholder="${esc(options.placeholder)}" value="${esc(value)}" ${options.required?'required':''}>`;
   return `<label class="field"><span>${esc(label)}</span>${hint}${input}</label>`;
@@ -445,6 +446,7 @@ function checkin() {
       <h1>${esc(bannerTitle())}</h1><p id="hero-intention" ${intention?'':'hidden'}>${esc(intention)}</p></div>
     </section>
     ${dayPicker()}
+    <p class="entry-flow-hint">Enter or check off an item to move to the next field. Shift + Enter adds a new line.</p>
     <nav class="log-jump" aria-label="Daily log sections">${sections.map(([id,label])=>`<a href="#log-${id}" data-action="jump" data-value="log-${id}">${esc(label)}</a>`).join('')}</nav>
     <div class="log-stack">${sections.map(([id,label])=>Object.hasOwn(builtIn,id)?builtIn[id]():`<section class="card panel log-panel" id="log-${id}" tabindex="-1">${section(esc(label),'')}${customFields(id,day)||button('Add field','edit-log-field','plus','button secondary','data-section="'+id+'"')}</section>`).join('')}</div>`;
 }
@@ -485,10 +487,8 @@ function updateFitnessView() {
       else if (!button.querySelector('i')) button.insertAdjacentHTML('beforeend','<i aria-label="Has an entry"></i>');
     });
   } else if (page==='insights') {
-    const count=content.querySelector('[data-drinks-count]');
-    const dates=insightsTab==='Monthly'?daysOfMonth(monthKey(selected)):weekOf(selected);
-    if (count) count.textContent=drinksOrSnacksDays(dates);
-    content.querySelectorAll('[data-skip-count]').forEach(el=>{el.textContent=dates.filter(date=>mealSkipped(entry(data,date),el.dataset.skipCount,date)).length;});
+    const target=content.querySelector('[data-meal-review]');
+    if(target){const open=[...target.querySelectorAll('details[open]')].map(x=>x.dataset.reviewKey);target.innerHTML=mealInsightsBody(insightDates(),insightsTab==='Yearly');target.querySelectorAll('details').forEach(x=>{if(open.includes(x.dataset.reviewKey))x.open=true;});}
   }
 }
 function requestFitnessSync(force=false) {
@@ -508,7 +508,8 @@ function requestFitnessSync(force=false) {
     const result=await response.json();
     const changed=syncFitnessMeals(data,result.entries);
     if (changed===null) throw new Error('Invalid meal sync response');
-    const stored=!changed || save();
+    const syncMarked=markMealSync(data);
+    const stored=(!changed&&!syncMarked) || save();
     updateFitnessSyncMessage(stored?'Synced with My Fitness Studio':'Could not save synced meals on this device.');
     updateFitnessView();
   }).catch(()=>updateFitnessSyncMessage('Fitness Studio sync is temporarily unavailable. Retrying automatically.'))
@@ -611,19 +612,8 @@ function drinksOrSnacksDays(dates) {
   }).length;
 }
 const mainMeals=['breakfast','lunch','dinner'];
-function hasMeal(day,id) {
-  return Boolean(String(mealText(day,id)??'').trim() || fitnessMealEntries(day.fitnessMeals)?.some(item=>mealSlot(item.type)===id));
-}
-function mealSkipped(day,id,date) {
-  if (hasMeal(day,id)) return false;
-  const explicit=day.observations?.[id+'Skipped'];
-  if (typeof explicit==='boolean') return explicit;
-  if (date>today()) return false;
-  const tracked=Object.entries(day).some(([group,value])=>group==='observations'
-    ? Object.entries(value??{}).some(([name,flag])=>!name.endsWith('Skipped') && Boolean(flag))
-    : value && (typeof value==='object'?Object.keys(value).length>0:true));
-  return date===today() || tracked;
-}
+function hasMeal(day,id){return hasLoggedMeal(day,id);}
+function mealSkipped(day,id,date){return mealStatus(day,id,date)==='skipped';}
 function updateMealSkipView() {
   const day=entry(data,selected);
   content.querySelectorAll('[data-meal-skip]').forEach(control=>{
@@ -636,7 +626,7 @@ function mealPanel(day) {
   const imported=fitnessMealEntries(day.fitnessMeals) ?? [];
   const importedList=id=>`<div data-fitness-meals="${id}">${importedMealList(imported,id)}</div>`;
   return `<section class="card panel log-panel" id="log-meals" tabindex="-1">
-    ${section('Meals and drinks','Empty meals are automatically marked as skipped. Add food or uncheck to override.',button(fitnessToken?'Sync meals':'Connect Fitness Studio','import-fitness-meals','download'))}
+    ${section('Meals and drinks','After sync, empty meals are automatically marked skipped. Add food or uncheck to override.',button(fitnessToken?'Sync meals':'Connect Fitness Studio','import-fitness-meals','download'))}
     <div class="fitness-status-row"><p class="fitness-sync-status" data-fitness-sync-status role="status">${fitnessSyncMessage}</p>${button('Connection help','fitness-help','','button text-button')}</div>
     <div class="fields">${nutrition.filter(([id])=>fieldVisible(id)).map(([id,label])=>`<div class="meal-field">
       ${field(label,id,mealText(day,id),{path:'nutrition',placeholder:'Add '+label.toLowerCase()})}
@@ -850,6 +840,22 @@ function goals() {
 function yearControls() {
   return `<div class="pager">${round('Previous year','shift-year','left','data-value="-1"')}${round('Next year','shift-year','right','data-value="1"')}</div>`;
 }
+function insightDates(){return insightsTab==='Yearly'?months.flatMap((_,i)=>daysOfMonth(yearKey(selected)+'-'+String(i+1).padStart(2,'0'))):insightsTab==='Monthly'?daysOfMonth(monthKey(selected)):weekOf(selected);}
+const mealLabels={breakfast:'Breakfast',lunch:'Lunch',dinner:'Dinner',drinks:'Drinks or snacks',other:'Other'};
+function mealHistoryRow(row){return `<div class="meal-review-day"><button type="button" class="button text-button" data-action="open-day" data-value="${row.date}">${esc(pretty(row.date,{weekday:'short',month:'short',day:'numeric'}))}</button><div>${row.foods.map(({id,manual,food})=>`<div class="meal-review-slot"><strong>${mealLabels[id]}</strong>${manual?`<p>${esc(manual)}</p>`:''}${food.length?`<ul>${food.map(x=>`<li>${esc(x.name)}${x.portion?' · '+esc(x.portion):''}</li>`).join('')}</ul>`:''}</div>`).join('')}<small class="meal-review-note">${mainMeals.filter(id=>row.slots[id]==='skipped').map(id=>mealLabels[id]).join(', ')}${mainMeals.some(id=>row.slots[id]==='skipped')?' skipped':''}</small></div></div>`;}
+function mealInsightsBody(dates,yearly=false){
+const v=mealReview(data,dates),total=v.eaten+v.skipped,pct=total?Math.round(v.eaten/total*100):0;
+const groups=yearly?months.map((name,i)=>({name,dates:daysOfMonth(yearKey(selected)+'-'+String(i+1).padStart(2,'0'))})):null;
+return `<div class="meal-kpis">${[['Meals eaten',v.eaten],['Meals skipped',v.skipped],['Days with food logged',v.daysWithFood],['All 3 meals eaten',v.fullDays]].map(([label,n])=>`<div><span>${label}</span><strong>${n}</strong></div>`).join('')}</div>
+<div class="meal-ratio"><div><span>Meal completion</span><strong>${total?pct+'%':'—'}</strong></div><div class="meal-ratio-track"><i style="width:${pct}%"></i></div><small>${v.eaten} eaten · ${v.skipped} skipped · ${v.unknown} unknown meal slots</small></div>
+<div class="table-scroll meal-stat-table" tabindex="0"><table><thead><tr><th>Meal</th><th>Eaten</th><th>Skipped</th><th>Unknown</th></tr></thead><tbody>${mainMeals.map(id=>`<tr><th scope="row">${mealLabels[id]}</th><td>${v.slots[id].eaten}</td><td>${v.slots[id].skipped}</td><td>${v.slots[id].unknown}</td></tr>`).join('')}<tr><th>Total</th><td><strong>${v.eaten}</strong></td><td><strong>${v.skipped}</strong></td><td>${v.unknown}</td></tr></tbody></table></div>
+<dl class="metric-pairs meal-extra"><div><dt>Days with drinks or snacks</dt><dd>${v.snacks}</dd></div><div><dt>Fitness Studio food entries</dt><dd>${v.syncedItems}</dd></div><div><dt>Manually logged meal slots</dt><dd>${v.manualSlots}</dd></div></dl>
+<p class="meal-review-note">Counts are meal slots, not food items. Empty meals on tracked dates are inferred as skipped unless overridden. Untracked and future dates are not counted as skipped.</p>
+${groups?`<h3 class="section-divider">Meal totals by month</h3><div class="table-scroll" tabindex="0"><table><thead><tr><th>Month</th><th>Eaten</th><th>Skipped</th><th>Food days</th><th>Snack days</th></tr></thead><tbody>${groups.map(({name,dates})=>{const a=mealReview(data,dates);return `<tr><th scope="row">${name.slice(0,3)}</th><td>${a.eaten}</td><td>${a.skipped}</td><td>${a.daysWithFood}</td><td>${a.snacks}</td></tr>`;}).join('')}</tbody><tfoot><tr><th>Total</th><td>${v.eaten}</td><td>${v.skipped}</td><td>${v.daysWithFood}</td><td>${v.snacks}</td></tr></tfoot></table></div>`:''}
+<h3 class="section-divider">Most frequently logged foods</h3>${v.topFoods.length?`<div class="food-frequency">${v.topFoods.slice(0,10).map(x=>`<div><span>${esc(x.name)}</span><strong>${x.days}d</strong><div class="food-frequency-bar"><i style="width:${Math.round(x.days/v.topFoods[0].days*100)}%"></i></div></div>`).join('')}</div><p class="meal-review-note">Based on distinct days in Fitness Studio; manual entries are shown below.</p>`:'<p class="empty">No synced foods for this period.</p>'}
+<h3 class="section-divider">What you ate</h3>${v.history.length?(groups?`<div class="meal-history">${groups.slice().reverse().map(({name,dates})=>{const days=new Set(dates),rows=v.history.filter(x=>days.has(x.date));return rows.length?`<details data-review-key="${name}"><summary>${name} · ${rows.length} food days</summary>${rows.map(mealHistoryRow).join('')}</details>`:'';}).join('')}</div>`:`<div class="meal-history">${v.history.map(mealHistoryRow).join('')}</div>`):'<p class="empty">No food entries for this period yet.</p>'}`;
+}
+function mealInsights(dates,yearly=false){return `<section class="card panel meal-review">${section('Meals & nutrition review','Review meal consistency, skipped meals and the foods you logged.')}<div data-meal-review>${mealInsightsBody(dates,yearly)}</div></section>`;}
 function annual() {
   const year=yearKey(selected);
   const dateGroups=months.map((_,index)=>daysOfMonth(year+'-'+String(index+1).padStart(2,'0')));
@@ -865,7 +871,7 @@ function annual() {
       return `<button type="button" class="year-bar" data-action="open-month" data-value="${dates[0]}" aria-label="${months[index]}, ${p.days?p.percent+'% complete':'no check-ins'}"><strong>${p.days?p.percent+'%':'—'}</strong><span class="year-stack ${p.days?'logged':''}" style="--value:${p.percent}%;"><i></i></span><span>${months[index].slice(0,3)}</span></button>`;
     }).join('')}</div><div class="annual-legend"><span><i class="legend logged"></i> Completed</span><span><i class="legend partial"></i> Incomplete</span><span><i class="legend"></i> No check-ins</span></div></section>
     <section class="card panel tracker-panel">${section('Average wellness metrics','Year averages use all recorded daily values for each metric; missing days are excluded.')}
-    <div class="table-scroll" tabindex="0" aria-label="Scrollable annual wellness metrics"><table><thead><tr><th scope="col">Metric</th><th scope="col" class="year-average">Year average</th>${months.map(month=>`<th scope="col">${month.slice(0,3)}</th>`).join('')}</tr></thead><tbody>${metrics.map(([id,label,,,,unit])=>{const yearly=average(data,yearDates,id);return `<tr><th scope="row">${label}</th><td class="year-average">${yearly===null?'—':yearly+(unit?' '+unit:'')}</td>${dateGroups.map(dates=>{const value=average(data,dates,id); return `<td>${value===null?'—':value+(unit?' '+unit:'')}</td>`;}).join('')}</tr>`;}).join('')}</tbody></table></div></section>`;
+    <div class="table-scroll" tabindex="0" aria-label="Scrollable annual wellness metrics"><table><thead><tr><th scope="col">Metric</th><th scope="col" class="year-average">Year average</th>${months.map(month=>`<th scope="col">${month.slice(0,3)}</th>`).join('')}</tr></thead><tbody>${metrics.map(([id,label,,,,unit])=>{const yearly=average(data,yearDates,id);return `<tr><th scope="row">${label}</th><td class="year-average">${yearly===null?'—':yearly+(unit?' '+unit:'')}</td>${dateGroups.map(dates=>{const value=average(data,dates,id); return `<td>${value===null?'—':value+(unit?' '+unit:'')}</td>`;}).join('')}</tr>`;}).join('')}</tbody></table></div></section>${mealInsights(yearDates,true)}`;
 }
 function insights() {
   let dates=weekOf(selected);
@@ -884,8 +890,6 @@ function insights() {
   const sleep=average(data,dates,'sleep');
   const water=average(data,dates,'water');
   const metrics=wellness.filter(([id])=>average(data,dates,id)!==null);
-  const mealStats=mainMeals.map(meal=>[meal[0].toUpperCase()+meal.slice(1)+'s skipped',dates.filter(value=>mealSkipped(entry(data,value),meal,value)).length,meal]);
-  mealStats.push(['Days with drinks or snacks',drinksOrSnacksDays(dates)]);
   return `${pageIntro('Insights',period,actions)}${tabstrip(['Weekly','Monthly','Yearly'],insightsTab,'insights-tab','Insight periods')}
     ${insightsTab==='Monthly'?`<section class="card panel">${section('Calendar','Choose a date to open its daily log.')}${calendar()}</section>`:''}
     ${insightsTab==='Yearly'?annual():`
@@ -900,24 +904,64 @@ function insights() {
       <div class="dashboard-grid insights-detail">
         <section class="card panel">${section('Wellness averages','Averages use days with a value.')}
         ${metrics.length?`<dl class="metric-pairs">${metrics.map(([id,label,,,,unit])=>`<div><dt>${label}</dt><dd>${average(data,dates,id)}${unit?' '+unit:''}</dd></div>`).join('')}</dl>`:'<p class="empty">Log wellness entries to see your averages.</p>'}</section>
-        <section class="card panel">${section('Meals','Skipped meals and days with drinks or snacks.')}<dl class="metric-pairs">${mealStats.map(([label,count,meal])=>`<div><dt>${label}</dt><dd ${meal?'data-skip-count="'+meal+'"':'data-drinks-count'}>${count}</dd></div>`).join('')}</dl></section>
-      </div>`}`;
+      </div>${mealInsights(dates)}`}`;
 }
 
-function render() {
-  renderShell();
-  const previousGrid = content.querySelector('.table-scroll');
-  const left = previousGrid?.scrollLeft ?? 0;
-  const top = previousGrid?.scrollTop ?? 0;
-  content.innerHTML = ({checkin,goals,insights})[page]();
-  initBannerArtwork();
-  content.querySelector('.table-scroll')?.scrollTo({left,top});
+let renderedGridDate='';
+function alignHabitHistory(){
+  const grid=content.querySelector('.habit-history'),row=grid?.querySelector('.selected-day');
+  if(!grid||!row)return;
+  const header=grid.querySelector('thead')?.getBoundingClientRect().height??0;
+  grid.scrollTop=Math.max(0,grid.scrollTop+row.getBoundingClientRect().top-grid.getBoundingClientRect().top-header-4);
 }
+function render(){
+  renderShell();
+  const old=content.querySelector('.habit-history'),left=old?.scrollLeft??0,top=old?.scrollTop??0;
+  const same=!!old&&renderedGridDate===selected&&page==='checkin';
+  content.innerHTML=({checkin,goals,insights})[page]();
+  initBannerArtwork();
+  const grid=content.querySelector('.habit-history');
+  if(grid){grid.scrollLeft=left;if(same)grid.scrollTop=top;else alignHabitHistory();renderedGridDate=selected;}else renderedGridDate='';
+}
+const entrySelector='input[data-habit],input[data-group],textarea[data-group],input[data-rating],input[data-cycle-field],select[data-cycle-field],input[data-task],input[data-step],input[data-annual-done]';
+const goalForms=new Set(['task-form','goal-form','step-form']);
+function usableEntry(el){return !el.disabled&&!el.hidden&&el.type!=='hidden'&&el.getClientRects().length>0;}
+function entryControls(control){
+  if(!control)return [];
+  const form=control.closest('form');
+  if(form&&goalForms.has(form.id))return [...form.querySelectorAll('input,textarea,select,button[type=submit]')].filter(usableEntry);
+  if(!content.contains(control)||!['checkin','goals'].includes(page))return [];
+  const grid=control.closest('.habit-history');
+  if(grid)return [...grid.querySelectorAll(entrySelector)].filter(usableEntry);
+  return [...content.querySelectorAll(entrySelector+',button[data-action="save-check-in"],button[data-action="add-task"],button[data-action="add-step"],button[data-action="add-goal"]')].filter(el=>!el.closest('.habit-history')&&usableEntry(el));
+}
+function focusEntry(el){if(el){el.focus({preventScroll:true});el.scrollIntoView({block:'nearest',inline:'nearest'});}}
+function advanceEntry(control){const list=entryControls(control),i=list.indexOf(control);if(i>=0&&i+1<list.length)focusEntry(list[i+1]);}
+function markEntryTarget(control){const list=entryControls(control),i=list.indexOf(control);return i<0?null:{index:i+1,grid:!!control.closest('.habit-history')};}
+function restoreNextEntry(target,control){
+  if(!target)return;
+  const root=target.grid?content.querySelector('.habit-history')?.querySelector(entrySelector):content.querySelector(entrySelector)||content.querySelector('[data-action="add-task"]');
+  focusEntry(entryControls(root)[target.index]??control);
+}
+document.addEventListener('keydown',event=>{
+  if(event.key!=='Enter'||event.isComposing||event.ctrlKey||event.metaKey||event.altKey||event.repeat)return;
+  const control=event.target;
+  if(!(control instanceof HTMLElement)||control.tagName==='BUTTON'||control.tagName==='SELECT'||(control.tagName==='TEXTAREA'&&event.shiftKey))return;
+  const list=entryControls(control),i=list.indexOf(control);
+  if(i<0)return;
+  if(control.type==='checkbox'){event.preventDefault();control.click();return;}
+  if(control.validity&&!control.validity.valid){event.preventDefault();control.reportValidity();return;}
+  event.preventDefault();
+  const next=list[i+1],form=control.closest('form');
+  if(form&&goalForms.has(form.id)&&(!next||next.type==='submit')){form.requestSubmit();return;}
+  if(next)focusEntry(next);
+});
 
 
 function openDialog(title,body,formId) {
   dialog.innerHTML = `<div class="dialog-title"><h2>${esc(title)}</h2>${round('Close','close-dialog','close')}</div>${formId?`<form class="modal-form" id="${formId}">${body}</form>`:body}`;
   if (!dialog.open) dialog.showModal();
+  if(goalForms.has(formId))dialog.querySelector('input[name="name"]')?.focus({preventScroll:true});
 }
 function modalActions(extra='') {
   return `<div class="modal-actions">${extra}<div class="modal-right">${button('Cancel','close-dialog')}<button class="button primary" type="submit">Save</button></div></div>`;
@@ -1050,7 +1094,7 @@ document.addEventListener('click', event=>{
     case 'jump': jumpTo(value); break;
     case 'cycle-settings': cycleSettings(); break;
     case 'past-cycle': pastCycle(); break;
-    case 'emoji-rate': setRating(rating,Number(value)); break;
+    case 'emoji-rate': setRating(rating,Number(value)); advanceEntry(content.querySelector('#rating-'+CSS.escape(rating))); break;
     case 'clear-rating': setRating(rating,null); break;
     case 'open-month': insightsTab='Monthly'; go('insights',value); break;
     case 'today': selected=today(); render(); break;
@@ -1135,6 +1179,7 @@ document.addEventListener('input', event=>{
       values[control.name]=control.type==='number'?control.valueAsNumber:control.value;
       if (group==='nutrition' && mainMeals.includes(control.name) && log.observations) {
         delete log.observations[control.name+'Skipped'];
+        delete log.observations[control.name+'SkipOverride'];
       }
     } else return;
   }
@@ -1151,8 +1196,10 @@ document.addEventListener('change', event=>{
     prepareRestore(control.files[0]); return;
   }
   if (control.hasAttribute('data-cycle-field')) {
-    updateCycleField(control); return;
+    const next=markEntryTarget(control);updateCycleField(control);restoreNextEntry(next);return;
   }
+  if(control.type==='range'&&control.dataset.rating){if(document.activeElement===control)advanceEntry(control);return;}
+  const nextEntry=markEntryTarget(control);
   const {habit,date,group,task,list,step,goal}=control.dataset;
   if (habit) {
     const targetDate=date||selected;
@@ -1164,8 +1211,8 @@ document.addEventListener('change', event=>{
     const log=ensureDay();
     const observations=log.observations ??= {};
     if (control.dataset.mealSkip) {
-      if (!hasMeal(log,control.dataset.mealSkip)) observations[control.name]=control.checked;
-      save(); updateMealSkipView(); return;
+      if (!hasMeal(log,control.dataset.mealSkip)){observations[control.name]=control.checked;observations[control.dataset.mealSkip+'SkipOverride']=control.checked;}
+      save(); updateMealSkipView(); advanceEntry(control); return;
     }
     if (control.checked) observations[control.name]=true;
     else delete observations[control.name];
@@ -1175,11 +1222,11 @@ document.addEventListener('change', event=>{
       const mealControl=content.querySelector('[name="'+meal+'"]');
       if (mealControl) mealControl.value='';
     }
-    save(); return;
+    save(); if(control.type==='checkbox')advanceEntry(control); return;
   } else if (control.dataset.annualDone) {
     const item=data.goals.find(g=>g.id===control.dataset.annualDone);
     if(item)item.done=control.checked;
-    save();render();return;
+    save();render();restoreNextEntry(nextEntry);return;
   } else if (task) {
     const item=data.tasks[list]?.find(item=>item.id===task);
     if (item) item.done=control.checked;
@@ -1192,7 +1239,7 @@ document.addEventListener('change', event=>{
     ? '[data-habit="'+CSS.escape(habit)+'"]'+(date?'[data-date="'+date+'"]':'')
     : task?'[data-task="'+CSS.escape(task)+'"]':'[data-step="'+CSS.escape(step)+'"]';
   render();
-  content.querySelector(locator)?.focus({preventScroll:true});
+  restoreNextEntry(nextEntry,content.querySelector(locator));
 });
 document.addEventListener('submit', event=>{
   if (!dialog.contains(event.target)) return;
@@ -1281,6 +1328,7 @@ document.addEventListener('submit', event=>{
   if (save()) toast('Saved.');
   dialog.close();
   render();
+  if(goalForms.has(formId)){const action=formId==='task-form'?'add-task':formId==='step-form'?'add-step':'add-goal';const selector='[data-action="'+action+'"]'+(formId==='task-form'?'[data-list="'+CSS.escape(list)+'"]':formId==='step-form'?'[data-goal="'+CSS.escape(goal)+'"]':'');focusEntry(content.querySelector(selector));}
 });
 window.addEventListener('storage', event=>{
   if (event.key!==storageKey || !event.newValue) return;

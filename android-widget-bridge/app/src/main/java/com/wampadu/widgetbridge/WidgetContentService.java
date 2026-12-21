@@ -24,6 +24,7 @@ public class WidgetContentService extends RemoteViewsService {
    long identity=Binder.clearCallingIdentity();
    try{
     rows.clear();
+    rows.add(new Row(5,"Life Tracker"));
     if(!LifeTracker.linked(context)){rows.add(new Row(1,"Connect using Widget Bridge."));return;}
     JSONObject snap=LifeTracker.cached(context);JSONArray goals=snap.optJSONArray("rows");String date=snap.optString("date");int count=goals==null?0:goals.length();String label=date;
     try{label=LocalDate.parse(date).format(DateTimeFormatter.ofPattern("MMM d",Locale.CANADA));}catch(Exception ignored){}
@@ -57,7 +58,17 @@ public class WidgetContentService extends RemoteViewsService {
   @Override public int getCount(){return rows.size();}
   @Override public RemoteViews getViewAt(int position){
    if(position<0||position>=rows.size())return null;
-   Row row=rows.get(position);boolean heading=row.kind==0||row.kind==3;
+   Row row=rows.get(position);
+   if(row.kind==5){
+    RemoteViews bar=new RemoteViews(context.getPackageName(),R.layout.widget_toolbar);
+    bar.setOnClickFillInIntent(R.id.title,new Intent().putExtra("mode","main"));
+    bar.setOnClickFillInIntent(R.id.add,new Intent().putExtra("mode","add"));
+    bar.setOnClickFillInIntent(R.id.edit,new Intent().putExtra("mode","notes"));
+    Intent refresh=LifeTracker.linked(context)?new Intent().putExtra("key","").putExtra("id","").putExtra("date",LifeTracker.today()).putExtra("generation",LifeTracker.generation(context)):new Intent().putExtra("mode","main");
+    bar.setOnClickFillInIntent(R.id.refresh,refresh);
+    return bar;
+   }
+   boolean heading=row.kind==0||row.kind==3;
    RemoteViews v=new RemoteViews(context.getPackageName(),heading?R.layout.widget_heading:R.layout.widget_row);
    if(heading){v.setTextViewText(R.id.heading_text,row.text);v.setViewVisibility(R.id.heading_line,row.kind==3?View.VISIBLE:View.GONE);}
    else {
@@ -70,7 +81,7 @@ public class WidgetContentService extends RemoteViewsService {
    return v;
   }
   @Override public RemoteViews getLoadingView(){return null;}
-  @Override public int getViewTypeCount(){return 2;}
+  @Override public int getViewTypeCount(){return 3;}
   @Override public long getItemId(int position){return position;}
   @Override public boolean hasStableIds(){return false;}
  }

@@ -14,34 +14,25 @@ final class LifeTracker {
  static final Object LOCK=new Object();
  static String today(){return LocalDate.now(ZoneId.of("America/Toronto")).toString();}
  static boolean validToken(String t){return t!=null&&t.matches("[A-Za-z0-9_-]{43}");}
- static final class HttpError extends IOException {final int status;HttpError(int s){super("HTTP "+s);status=s;}}
- private static JSONObject request(String path,String method,String token,JSONObject body) throws Exception{
-  HttpsURLConnection conn=(HttpsURLConnection)new URL(API+path).openConnection();
-  try{
-   conn.setInstanceFollowRedirects(false);conn.setConnectTimeout(8000);conn.setReadTimeout(12000);conn.setRequestMethod(method);conn.setRequestProperty("Accept","application/json");
-   if(!token.isEmpty())conn.setRequestProperty("Authorization","Bearer "+token);
-   if(body!=null){conn.setDoOutput(true);conn.setRequestProperty("Content-Type","application/json");try(OutputStream out=conn.getOutputStream()){out.write(body.toString().getBytes(StandardCharsets.UTF_8));}}
-   int status=conn.getResponseCode();if(status<200||status>=300)throw new HttpError(status);
-   try(InputStream in=conn.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1){out.write(b,0,n);if(out.size()>12_000_000)throw new IOException("Response too large");}String json=out.toString("UTF-8");return json.isEmpty()?new JSONObject():new JSONObject(json);}
-  }finally{conn.disconnect();}
- }
+ static final class HttpError extends IOException {final int status;HttpError(int s,String detail){super(detail.isEmpty()?"HTTP "+s:detail);status=s;}}
+ private static JSONObject request(Context c,String path,String method,String token,JSONObject body)throws Exception{return WebOriginTransport.request(c,path,method,token,body);}
  static String token(Context c){return Vault.get(c,"session");}
  static String generation(Context c){return Vault.get(c,"generation");}
  static boolean linked(Context c){return validToken(token(c));}
  static void pair(Context c,String code)throws Exception{
   if(!validToken(code))throw new IllegalArgumentException("Enter the complete pairing code.");
   synchronized(LOCK){
-   JSONObject result=request("/devices/redeem","POST","",new JSONObject().put("code",code));
+   JSONObject result=request(c,"/devices/redeem","POST","",new JSONObject().put("code",code));
    String token=result.optString("session");if(!validToken(token))throw new IOException("Pairing failed");
    Vault.clear(c);Vault.put(c,"session",token);Vault.put(c,"generation",UUID.randomUUID().toString());Vault.status(c,"Connected"); 
   }
  }
  static void unlink(Context c){
-  synchronized(LOCK){String t=token(c);Vault.clear(c);Vault.status(c,"Not connected");if(validToken(t))try{request("/logout","POST",t,null);}catch(Exception ignored){}}
+  synchronized(LOCK){String t=token(c);Vault.clear(c);Vault.status(c,"Not connected");if(validToken(t))try{request(c,"/logout","POST",t,null);}catch(Exception ignored){}}
  }
- private static JSONObject load(String token)throws Exception{
+ private static JSONObject load(Context c,String token)throws Exception{
   if(!validToken(token))throw new IOException("Connect first");
-  JSONObject remote=request("/life-tracker","GET",token,null);
+  JSONObject remote=request(c,"/life-tracker","GET",token,null);
   if(remote.optLong("revision",-1)<0)throw new IOException("Invalid revision");
   JSONObject s=remote.optJSONObject("state");if(s==null||s.optInt("version")!=1||s.optJSONObject("tasks")==null)throw new IOException("Open and sync Life Tracker first");
   return remote;
@@ -63,13 +54,13 @@ final class LifeTracker {
  }
  static JSONObject cached(Context c){try{return new JSONObject(Vault.get(c,"snapshot"));}catch(Exception e){return new JSONObject();}}
  private static void store(Context c,JSONObject state)throws Exception{Vault.put(c,"snapshot",projection(state,today()).toString());Vault.status(c,"");}
- static void refresh(Context c)throws Exception{synchronized(LOCK){JSONObject remote=load(token(c));store(c,remote.getJSONObject("state"));}}
+ static void refresh(Context c)throws Exception{synchronized(LOCK){JSONObject remote=load(c,token(c));store(c,remote.getJSONObject("state"));}}
  interface Mutation {void apply(JSONObject state)throws Exception;}
  private static void mutate(Context c,Mutation change)throws Exception{
   synchronized(LOCK){String token=token(c);
    for(int tries=0;tries<3;tries++){
-    JSONObject remote=load(token),state=remote.getJSONObject("state");change.apply(state);
-    try{request("/life-tracker","PUT",token,new JSONObject().put("state",state).put("revision",remote.getLong("revision")));store(c,state);return;}
+    JSONObject remote=load(c,token),state=remote.getJSONObject("state");change.apply(state);
+    try{request(c,"/life-tracker","PUT",token,new JSONObject().put("state",state).put("revision",remote.getLong("revision")));store(c,state);return;}
     catch(HttpError e){if(e.status!=409)throw e;}
    }throw new IOException("Concurrent update; please retry");
   }
@@ -93,5 +84,5 @@ final class LifeTracker {
   if(value.length()>12000)throw new IOException("Notes can contain up to 12,000 characters");
   mutate(c,state->{String current=notes(state);if(!current.equals(original)&&!current.equals(value))throw new IOException("Notes changed elsewhere. Refresh and merge your edits.");state.put("ongoingNotes",value);});
  }
- static String error(Exception e){if(e instanceof HttpError){int n=((HttpError)e).status;if(n==401||n==403)return "Session expired · relink";if(n==400||n==404||n==410)return "Invalid or expired code / unavailable connection";}if(e instanceof java.net.SocketTimeoutException||e instanceof java.net.UnknownHostException)return "Offline · tap refresh";String m=e.getMessage();return m==null?"Sync failed · retry":m.length()>120?"Sync failed · retry":m;}
+ static String error(Exception e){if(e instanceof HttpError){int n=((HttpError)e).status;if(n==403)return "Connection blocked by server · retry";if(n==401)return e.getMessage().contains("pairing code")?"Code expired or already used · generate a new code":"Session expired · relink";if(n==400||n==404||n==410)return "Invalid code or connection unavailable";}if(e instanceof java.net.SocketTimeoutException||e instanceof java.net.UnknownHostException)return "Offline · tap refresh";String m=e.getMessage();return m==null?"Sync failed · retry":m.length()>120?"Sync failed · retry":m;}
 }

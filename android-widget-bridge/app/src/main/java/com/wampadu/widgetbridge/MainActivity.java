@@ -23,7 +23,7 @@ public class MainActivity extends Activity {
   if(!LifeTracker.linked(this)){
    text("1. Open PowerNet on a device already connected.\n2. Select Link device and generate a one-time code.\n3. Paste that code below. The code expires after five minutes.",15);
    EditText code=new EditText(this);code.setHint("One-time pairing code");code.setSingleLine(true);code.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);root.addView(code);
-   button("Connect Life Tracker",()->{String value=code.getText().toString().trim();code.setText("");run("Connecting…",()->{LifeTracker.pair(this,value);LifeTracker.refresh(this);BridgeWork.schedule(this);},null);});
+   button("Connect Life Tracker",()->{String value=code.getText().toString().trim();run("Connecting…",()->{LifeTracker.pair(this,value);LifeTracker.refresh(this);BridgeWork.schedule(this);},null);});
    button("Open PowerNet",()->open("https://wampadu.github.io/workspace/"));return;
   }
   JSONObject snap=LifeTracker.cached(this);JSONArray rows=snap.optJSONArray("rows");
@@ -32,6 +32,7 @@ public class MainActivity extends Activity {
   button("Add goal",this::addGoal);text("Ongoing notes",21);text(snap.optString("notes",""),15);button("Edit ongoing notes",this::editNotes);button("Refresh",this::refresh);
   button("Add widget to Home screen",()->{AppWidgetManager m=AppWidgetManager.getInstance(this);if(m.isRequestPinAppWidgetSupported())m.requestPinAppWidget(new ComponentName(this,GoalWidget.class),null,null);else Toast.makeText(this,"Long-press your Home screen and choose Widgets → Widget Bridge.",Toast.LENGTH_LONG).show();});
   button("Open Life Tracker website",()->open(LifeTracker.SITE));
+  button("Relink this app",()->new AlertDialog.Builder(this).setMessage("Reconnect this widget using a new PowerNet pairing code? Your website data stays unchanged.").setPositiveButton("Relink",(d,w)->run("Disconnecting…",()->LifeTracker.unlink(this),null)).setNegativeButton("Cancel",null).show());
   button("Disconnect this app",()->new AlertDialog.Builder(this).setMessage("Remove the connection and cached widget data from this app?").setPositiveButton("Disconnect",(d,w)->run("Disconnecting…",()->LifeTracker.unlink(this),null)).setNegativeButton("Cancel",null).show());
  }
  private void open(String url){startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)));}

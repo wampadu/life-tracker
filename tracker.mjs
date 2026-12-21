@@ -96,7 +96,7 @@ function commitThemeColor(value){
 const views = [
   ['checkin','Daily log','journal'],['goals','Goals','target'],['insights','Insights','chart']
 ];
-const oldRoutes = {overview:'checkin',journal:'checkin',month:'insights',year:'insights'};
+const oldRoutes = {overview:'checkin',journal:'goals',month:'insights',year:'insights'};
 const oldInsightTabs = {'#month':'Monthly','#year':'Yearly'};
 const currentRoute = () => {
   const hash = location.hash.slice(1);
@@ -158,6 +158,7 @@ function jumpTo(sectionId) {
 window.addEventListener('popstate', () => {
   insightsTab = oldInsightTabs[location.hash] ?? insightsTab;
   page = currentRoute();
+  if(location.hash==='#journal')goalTab='Daily';
   render();
   if (location.hash==='#journal') jumpTo('log-journal');
 });
@@ -414,7 +415,7 @@ async function saveBanner(form,fields) {
 }
 function customizeLog() {
   const items=logSections();
-  openDialog('Customize Daily log',`<div class="task-list"><div class="task-row"><div class="manage-name"><strong>Banner</strong><small>Title and background picture</small></div>${button('Edit banner','edit-banner','edit')}</div>${items.map(([id,name])=>`<div class="task-row"><div class="manage-name"><strong>${esc(name)}</strong>${sectionVisible(id)?'':'<small>Hidden</small>'}</div>${button('Edit '+name,'edit-log-section','','button secondary','data-value="'+esc(id)+'"')}</div>`).join('')}</div>
+  openDialog('Customize Daily log',`<div class="task-list"><div class="task-row"><div class="manage-name"><strong>Banner</strong><small>Title and background picture</small></div>${button('Edit banner','edit-banner','edit')}</div>${items.map(([id,name])=>`<div class="task-row"><div class="manage-name"><strong>${esc(name)}</strong>${id==='journal'?'<small>In Goals → Daily</small>':''}${sectionVisible(id)?'':'<small>Hidden</small>'}</div>${button('Edit '+name,'edit-log-section','','button secondary','data-value="'+esc(id)+'"')}</div>`).join('')}</div>
   <div class="modal-actions">${button('Add section','new-log-section','plus','button primary')}${button('Done','close-dialog')}</div>`);
 }
 function editLogSection(id) {
@@ -474,7 +475,7 @@ function checkin() {
   const day=entry(data,selected);
   const status=dailyProgress(data,selected);
   const intention=sectionVisible('monthly') && fieldVisible('intention') ? data.intentions[monthKey(selected)] : '';
-  const sections=logSections().filter(([id])=>sectionVisible(id));
+  const sections=logSections().filter(([id])=>id!=='journal'&&sectionVisible(id));
   const builtIn = {
     habits:()=>`<section class="card panel log-panel" id="log-habits" tabindex="-1">${section('Habits',status.done+' of '+status.total+' complete',button('Manage habits','manage-habits','settings'))}
       ${progress(status.percent)}${habitRows()}${customFields('habits',day)}
@@ -484,7 +485,6 @@ function checkin() {
       <div class="fields wellness-numbers">${wellness.filter(([id])=>id!=='screenMinutes' && fieldVisible(id) && !Object.hasOwn(ratings,id)).map(([id,label,min,max,step])=>field(label,id,day.wellness?.[id],{path:'wellness',type:'number',min,max,step,hint:id==='water'?'Percent of your water goal':id==='bowel'?'Type 1–7':'Hours'})).join('')}</div>
       ${observationFields.some(([id])=>fieldVisible(id))?`<h3 class="section-divider">Daily observations</h3><div class="observations">${observationFields.filter(([id])=>fieldVisible(id)).map(([id,label])=>`<label class="observation"><input class="checkbox" type="checkbox" data-group="observations" name="${id}" ${day.observations?.[id]?'checked':''}><span>${label}</span></label>`).join('')}</div>`:''}
       ${customFields('wellness',day)}</section>`,
-    journal,
     monthly:monthlyLog,
     meals:()=>mealPanel(day),
     cycle:()=>`<section class="card panel log-panel cycle-panel" id="log-cycle" tabindex="-1"><div data-cycle-panel>${cyclePanel()}</div>${customFields('cycle',day)}</section>`,
@@ -885,7 +885,7 @@ function goals() {
   }
   const quarterCount=Object.entries(data.tasks).filter(([list])=>list.startsWith('quarter:'+year+':')).reduce((sum,[,items])=>sum+items.length,0);
   const summary=quarterCount||annualGoals.length?`<div class="goal-overview" aria-label="Saved goals for ${year}">${quarterCount?button(quarterCount+' quarterly goals','goal-tab','target','button secondary','data-value="Quarterly"'):''}${annualGoals.length?button(annualGoals.length+' yearly goals','goal-tab','calendar','button secondary','data-value="Yearly"'):''}</div>`:'';
-  return `${pageIntro('Goals',period,actions)}${tabstrip(['Daily','Weekly','Monthly','Quarterly','Yearly'],goalTab,'goal-tab','Goal periods')}${summary}<div class="goal-grid ${goalTab==='Monthly'?'monthly-goals':''}">${cards}</div>`;
+  return `${pageIntro('Goals',period,actions)}${tabstrip(['Daily','Weekly','Monthly','Quarterly','Yearly'],goalTab,'goal-tab','Goal periods')}${summary}<div class="goal-grid ${goalTab==='Monthly'?'monthly-goals':goalTab==='Daily'?'daily-goals':''}">${cards}${goalTab==='Daily'&&sectionVisible('journal')?journal():''}</div>`;
 }
 function yearControls() {
   return `<div class="pager">${round('Previous year','shift-year','left','data-value="-1"')}${round('Next year','shift-year','right','data-value="1"')}</div>`;
@@ -1153,7 +1153,7 @@ document.addEventListener('click', event=>{
   switch(action) {
     case 'go': go(value); break;
     case 'open-day': go('checkin',value); break;
-    case 'open-journal': go('checkin',value,'log-journal'); break;
+    case 'open-journal': goalTab='Daily'; go('goals',value,'log-journal'); break;
     case 'cycle-date': go('checkin',value,'log-cycle'); break;
     case 'log-date': selected=value; render(); requestFitnessSync(); break;
     case 'jump': jumpTo(value); break;

@@ -463,3 +463,9 @@ html,body,.log-jump{scrollbar-width:none;-ms-overflow-style:none}
 html::-webkit-scrollbar,body::-webkit-scrollbar,.log-jump::-webkit-scrollbar{display:none;width:0;height:0}
 .brand strong{white-space:nowrap}
 @media(max-width:300px){.brand strong{display:block;font-size:.75rem}.brand-icon{width:23px;height:23px}.brand{gap:4px}}
+
+/* Keep all Tracker scrolling functional but never draw native scrollbars. */
+:root,body,*,*::before,*::after{scrollbar-width:none!important;scrollbar-color:auto!important;-ms-overflow-style:none!important}
+*::-webkit-scrollbar,*::-webkit-scrollbar-track,*::-webkit-scrollbar-thumb,*::-webkit-scrollbar-corner,*::-webkit-scrollbar-button{display:none!important;width:0!important;height:0!important;background:transparent!important}
+.goal-grid.daily-goals{grid-template-columns:minmax(0,1fr)}
+@media(max-width:420px){.log-jump{gap:3px}.log-jump a{padding-inline:5px;font-size:clamp(.68rem,2.7vw,.78rem)}}

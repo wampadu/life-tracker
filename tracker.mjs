@@ -58,7 +58,7 @@ const currentRoute = () => {
 let page = currentRoute();
 let selected = today();
 let insightsTab = oldInsightTabs[location.hash] ?? 'Weekly';
-let goalTab = 'Weekly';
+let goalTab = 'Daily';
 let toastTimer;
 
 const shortDate = value => pretty(value,{month:'short',day:'numeric'});
@@ -514,30 +514,59 @@ function requestFitnessSync(force=false) {
   }).catch(()=>updateFitnessSyncMessage('Fitness Studio sync is temporarily unavailable. Retrying automatically.'))
     .finally(()=>{fitnessRequest=undefined;});
 }
-function importFitnessMeals() {
+function showPairingHelp() {
+  openDialog('Connect Fitness Studio',`<p class="modal-note">The Fitness Studio page should display a Connect meal sync button. If it only says “Open this page from the Meals section”, the browser has disconnected the two tabs.</p>
+    <p class="modal-note">Open Life Tracker directly in the regular Chrome browser (not inside another app), then tap Retry connection. Keep Life Tracker open while authorizing in the new tab. Your Fitness Studio access code stays on the Fitness Studio website.</p>
+    <div class="modal-actions"><div class="modal-right">${button('Close','close-dialog')}${button('Retry connection','retry-fitness','','button primary')}</div></div>`);
+}
+function stopFitnessPairing(){
+  clearInterval(fitnessPairTimer);
+  fitnessPairing=undefined;
+}
+function importFitnessMeals(retry=false) {
   if (fitnessToken) {
     requestFitnessSync(true);
     return;
   }
-  if (fitnessPairing && !fitnessPairing.popup.closed) {
+  if (!retry && fitnessPairing && !fitnessPairing.popup.closed) {
     fitnessPairing.popup.focus();
     return;
   }
+  if(fitnessPairing){try{fitnessPairing.popup.close();}catch{}stopFitnessPairing();}
   const nonce=uid();
-  const popup=window.open(fitnessOrigin+'/connect-life-tracker.html#'+nonce,'_blank');
+  // Open a same-origin blank window first so mobile Chrome retains the opener.
+  const popup=window.open('about:blank','lifeTrackerFitness_'+nonce,'opener,popup,width=480,height=540');
   if (!popup) {
-    toast('Allow pop-ups for Life Tracker to connect My Fitness Studio.');
+    updateFitnessSyncMessage('Pop-up blocked. Open Life Tracker directly in Chrome and allow pop-ups.');
+    showPairingHelp();
     return;
   }
-  fitnessPairing={nonce,popup};
-  updateFitnessSyncMessage('Complete the Fitness Studio connection in the new tab.');
+  fitnessPairing={nonce,popup,started:Date.now(),confirmed:false};
+  try {
+    popup.opener=window;
+    popup.document.title='Connecting Fitness Studio';
+    popup.document.body.textContent='Opening Fitness Studio…';
+    popup.location.replace(fitnessOrigin+'/connect-life-tracker.html#'+nonce);
+  } catch {
+    try{popup.close();}catch{}
+    stopFitnessPairing();
+    showPairingHelp();
+    return;
+  }
+  updateFitnessSyncMessage('Complete the connection in the Fitness Studio tab.');
   clearInterval(fitnessPairTimer);
   fitnessPairTimer=setInterval(()=>{
-    if (!fitnessPairing || fitnessPairing.popup.closed) {
-      clearInterval(fitnessPairTimer);
-      if (fitnessPairing) {
-        fitnessPairing=undefined;
-        updateFitnessSyncMessage('Connection not completed. Tap Connect Fitness Studio again in Chrome.');
+    const pairing=fitnessPairing;
+    if(!pairing){clearInterval(fitnessPairTimer);return;}
+    if(pairing.popup.closed){
+      stopFitnessPairing();
+      updateFitnessSyncMessage('Connection not completed. Tap Connect Fitness Studio to retry.');
+      return;
+    }
+    if(!pairing.confirmed){
+      try{pairing.popup.postMessage({type:'life-tracker:confirm-connection',nonce:pairing.nonce},fitnessOrigin);}catch{}
+      if(Date.now()-pairing.started>12000){
+        updateFitnessSyncMessage('No connection response yet. If the new tab has no button, use Connection help and retry in Chrome.');
       }
     }
   },1000);
@@ -547,12 +576,13 @@ window.addEventListener('message',event=>{
   const pairing=fitnessPairing;
   if (!pairing || event.origin!==fitnessOrigin || event.source!==pairing.popup || message?.nonce!==pairing.nonce) return;
   if (message.type==='fitness-studio:connection-open') {
+    pairing.confirmed=true;
     pairing.popup.postMessage({type:'life-tracker:confirm-connection',nonce:pairing.nonce},fitnessOrigin);
+    updateFitnessSyncMessage('Fitness Studio connection opened. Approve meal sync in the other tab.');
     return;
   }
   if (message.type!=='fitness-studio:connection-ready' || typeof message.token!=='string' || !fitnessTokenPattern.test(message.token)) return;
-  fitnessPairing=undefined;
-  clearInterval(fitnessPairTimer);
+  stopFitnessPairing();
   fitnessToken=message.token;
   try { localStorage.setItem(fitnessTokenKey,fitnessToken); }
   catch { toast('This browser could not save the meal connection.'); }
@@ -607,7 +637,7 @@ function mealPanel(day) {
   const importedList=id=>`<div data-fitness-meals="${id}">${importedMealList(imported,id)}</div>`;
   return `<section class="card panel log-panel" id="log-meals" tabindex="-1">
     ${section('Meals and drinks','Empty meals are automatically marked as skipped. Add food or uncheck to override.',button(fitnessToken?'Sync meals':'Connect Fitness Studio','import-fitness-meals','download'))}
-    <p class="fitness-sync-status" data-fitness-sync-status role="status">${fitnessSyncMessage}</p>
+    <div class="fitness-status-row"><p class="fitness-sync-status" data-fitness-sync-status role="status">${fitnessSyncMessage}</p>${button('Connection help','fitness-help','','button text-button')}</div>
     <div class="fields">${nutrition.filter(([id])=>fieldVisible(id)).map(([id,label])=>`<div class="meal-field">
       ${field(label,id,mealText(day,id),{path:'nutrition',placeholder:'Add '+label.toLowerCase()})}
       ${mainMeals.includes(id)?`<label class="observation"><input class="checkbox" type="checkbox" data-group="observations" data-meal-skip="${id}" name="${id}Skipped" ${mealSkipped(day,id,selected)?'checked':''} ${hasMeal(day,id)?'disabled':''}> Mark as skipped</label>`:''}
@@ -768,6 +798,11 @@ function goals() {
   let period=shortDate(days[0])+' – '+shortDate(days[6]);
   let cards=taskCard('week:'+days[0],'This week','calendar','green');
   let actions=`<div class="pager">${round('Previous week','shift-week','left','data-value="-7"')}${round('Next week','shift-week','right','data-value="7"')}</div>`;
+  if (goalTab==='Daily') {
+    period=longDate(selected);
+    cards=taskCard('day:'+selected,selected===today()?'Today’s goals':'Daily goals','calendar','green');
+    actions=dayControls();
+  }
   if (goalTab==='Monthly') {
     period=fullMonth();
     const listKey='month:'+monthKey(selected);
@@ -785,7 +820,9 @@ function goals() {
     cards=annualGoals.map(annualGoalCard).join('') || `<section class="card panel goal-empty">${iconBox(goalTab==='Rewards'?'gift':'target','green')}<h2>${goalTab==='Rewards'?'Plan a reward':'Set a goal for '+year}</h2><p>Add a goal, break it into dated steps, and decide how you’ll celebrate it.</p>${button('New yearly goal','add-goal','plus','button primary')}</section>`;
     actions=`<div class="intro-actions">${yearControls()}${annualGoals.length?button('New yearly goal','add-goal','plus','button primary'):''}</div>`;
   }
-  return `${pageIntro('Goals & rewards',period,actions)}${tabstrip(['Weekly','Monthly','Quarterly','Yearly','Rewards'],goalTab,'goal-tab','Goal periods')}<div class="goal-grid ${goalTab==='Monthly'?'monthly-goals':''}">${cards}</div>`;
+  const quarterCount=Object.entries(data.tasks).filter(([list])=>list.startsWith('quarter:'+year+':')).reduce((sum,[,items])=>sum+items.length,0);
+  const summary=quarterCount||annualGoals.length?`<div class="goal-overview" aria-label="Saved goals for ${year}">${quarterCount?button(quarterCount+' quarterly goals','goal-tab','target','button secondary','data-value="Quarterly"'):''}${annualGoals.length?button(annualGoals.length+' yearly goals','goal-tab','calendar','button secondary','data-value="Yearly"'):''}</div>`:'';
+  return `${pageIntro('Goals & rewards',period,actions)}${tabstrip(['Daily','Weekly','Monthly','Quarterly','Yearly','Rewards'],goalTab,'goal-tab','Goal periods')}${summary}<div class="goal-grid ${goalTab==='Monthly'?'monthly-goals':''}">${cards}</div>`;
 }
 function yearControls() {
   return `<div class="pager">${round('Previous year','shift-year','left','data-value="-1"')}${round('Next year','shift-year','right','data-value="1"')}</div>`;
@@ -794,8 +831,8 @@ function annual() {
   const year=yearKey(selected);
   const dateGroups=months.map((_,index)=>daysOfMonth(year+'-'+String(index+1).padStart(2,'0')));
   const totals=periodProgress(data,dateGroups.flat());
-  const trackedMetrics=wellness.filter(([field])=>dateGroups.some(dates=>average(data,dates,field)!==null));
-  const metrics=trackedMetrics.length?trackedMetrics:wellness.filter(([field])=>['sleep','water','bowel','energy','mood','focus'].includes(field));
+  const metrics=wellness;
+  const yearDates=dateGroups.flat();
   return `<div class="stat-grid yearly-stats">${stat('Habit completion',totals.percent+'%','Across days with a habit check-in','target','green')}
     ${stat('Logged days',totals.days,'Across all months','calendar','peach')}
     ${stat('Habits completed',totals.done,'Total checkmarks this year','circle','lavender')}</div>
@@ -804,8 +841,8 @@ function annual() {
       const p=periodProgress(data,dates);
       return `<button type="button" class="year-bar" data-action="open-month" data-value="${dates[0]}" aria-label="${months[index]}, ${p.days?p.percent+'% complete':'no check-ins'}"><strong>${p.days?p.percent+'%':'—'}</strong><span class="year-stack ${p.days?'logged':''}" style="--value:${p.percent}%;"><i></i></span><span>${months[index].slice(0,3)}</span></button>`;
     }).join('')}</div><div class="annual-legend"><span><i class="legend logged"></i> Completed</span><span><i class="legend partial"></i> Incomplete</span><span><i class="legend"></i> No check-ins</span></div></section>
-    <section class="card panel tracker-panel">${section('Average wellness metrics','Averages use only the days with a value for that metric.')}
-    <div class="table-scroll" tabindex="0" aria-label="Scrollable annual wellness metrics"><table><thead><tr><th scope="col">Metric</th>${months.map(month=>`<th scope="col">${month.slice(0,3)}</th>`).join('')}</tr></thead><tbody>${metrics.map(([id,label,,,,unit])=>`<tr><th scope="row">${label}</th>${dateGroups.map(dates=>{const value=average(data,dates,id); return `<td>${value===null?'—':value+(unit?' '+unit:'')}</td>`;}).join('')}</tr>`).join('')}</tbody></table></div></section>`;
+    <section class="card panel tracker-panel">${section('Average wellness metrics','Year averages use all recorded daily values for each metric; missing days are excluded.')}
+    <div class="table-scroll" tabindex="0" aria-label="Scrollable annual wellness metrics"><table><thead><tr><th scope="col">Metric</th><th scope="col" class="year-average">Year average</th>${months.map(month=>`<th scope="col">${month.slice(0,3)}</th>`).join('')}</tr></thead><tbody>${metrics.map(([id,label,,,,unit])=>{const yearly=average(data,yearDates,id);return `<tr><th scope="row">${label}</th><td class="year-average">${yearly===null?'—':yearly+(unit?' '+unit:'')}</td>${dateGroups.map(dates=>{const value=average(data,dates,id); return `<td>${value===null?'—':value+(unit?' '+unit:'')}</td>`;}).join('')}</tr>`;}).join('')}</tbody></table></div></section>`;
 }
 function insights() {
   let dates=weekOf(selected);
@@ -994,7 +1031,7 @@ document.addEventListener('click', event=>{
     case 'shift-month': selected=changeMonthDate(Number(value)); render(); break;
     case 'shift-year': selected=changeMonthDate(Number(value)*12); render(); break;
     case 'insights-tab': insightsTab=value; render(); break;
-    case 'goal-tab': goalTab=value; render(); break;
+    case 'goal-tab': goalTab=value; render(); window.scrollTo(0,0); break;
     case 'save-check-in':
       ensureDay().checkedIn=true;
       if (save()) toast('Check-in saved.');
@@ -1008,6 +1045,8 @@ document.addEventListener('click', event=>{
     case 'toggle-log-section': toggleLayoutItem('hiddenSections',value); editLogSection(value); break;
     case 'toggle-log-field': toggleLayoutItem('hiddenFields',value); editLogSection(element.dataset.section); break;
     case 'import-fitness-meals': importFitnessMeals(); break;
+    case 'fitness-help': showPairingHelp(); break;
+    case 'retry-fitness': dialog.close(); importFitnessMeals(true); break;
     case 'backup': downloadBackup(); break;
     case 'import-history': historicalImport(); break;
     case 'paste-history': navigator.clipboard.readText().then(value=>{const box=dialog.querySelector('#history-json');if(box)box.value=value;}).catch(()=>toast('Long-press the text box and choose Paste.')); break;

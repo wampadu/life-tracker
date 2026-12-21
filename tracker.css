@@ -403,3 +403,11 @@ dialog::backdrop { background: #132a2070; }
 .banner-slider { display:grid; gap:4px; font-size:.88rem; font-weight:650; color:#344a3e; }
 .banner-slider > span { display:flex; justify-content:space-between; }
 .banner-slider input[type=range] { width:100%; margin:0; accent-color:var(--green); padding:0; }
+
+/* Daily goals and annual average */
+.goal-overview { display:flex;flex-wrap:wrap;gap:8px;margin:0 0 15px; }
+.goal-overview .button { font-size:.8rem; }
+.year-average { background:#e9f3e4!important;color:#245d45;font-weight:750;white-space:nowrap; }
+.fitness-status-row { display:flex;align-items:baseline;flex-wrap:wrap;column-gap:8px; }
+.fitness-status-row .button { font-size:.78rem;min-height:30px;padding:3px 5px; }
+@media(max-width:620px){.tabstrip[aria-label="Goal periods"]{width:100%;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));}.tabstrip[aria-label="Goal periods"] button{padding-inline:4px;}}

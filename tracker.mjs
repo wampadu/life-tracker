@@ -257,7 +257,7 @@ const observationFields = [['anxious','Felt anxious'],['lowMood','Felt depressed
 const defaultFields = {
   wellness: [...wellness.filter(([id])=>id!=='screenMinutes'),...observationFields],
   journal:journalFields,
-  monthly:[['intention','Intention']],
+  monthly:[],
   meals:nutrition,
 };
 const blankLayout = () => ({sections:[],fields:[],hiddenSections:[],hiddenFields:[]});
@@ -474,7 +474,6 @@ function dayPicker() {
 function checkin() {
   const day=entry(data,selected);
   const status=dailyProgress(data,selected);
-  const intention=sectionVisible('monthly') && fieldVisible('intention') ? data.intentions[monthKey(selected)] : '';
   const sections=logSections().filter(([id])=>id!=='journal'&&sectionVisible(id));
   const builtIn = {
     habits:()=>`<section class="card panel log-panel" id="log-habits" tabindex="-1">${section('Habits',status.done+' of '+status.total+' complete',button('Manage habits','manage-habits','settings'))}
@@ -494,7 +493,7 @@ function checkin() {
     ${image?`<div class="banner-picture" aria-hidden="true"></div><div class="banner-shade" aria-hidden="true"></div>`:'' }
     <div class="hero-art" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><span class="art-dot"></span><span class="art-spark">${icon('spark',31)}</span></div>
     <div class="hero-content"><span class="hero-date">${icon('sun',16)} ${esc(pretty(selected,{weekday:'long',month:'long',day:'numeric'}))}</span>
-      <h1>${esc(bannerTitle())}</h1><p id="hero-intention" ${intention?'':'hidden'}>${esc(intention)}</p></div>
+      <h1>${esc(bannerTitle())}</h1></div>
     </section>
     ${dayPicker()}
     <p class="entry-flow-hint">Enter or check off an item to move to the next field. Shift + Enter adds a new line.</p>
@@ -787,10 +786,8 @@ function monthlyLog() {
   }));
   const trackedHabits = data.habits.filter(habit => dates.some(day => day.active.includes(habit)));
   const logged = dates.filter(day => day.progress.logged);
-  return `<section class="card panel log-panel" id="log-monthly" tabindex="-1">${section('Monthly intention',fullMonth())}
-    ${fieldVisible('intention')?field('Intention','intention',data.intentions[monthKey(selected)],{path:'intention',textarea:true,rows:3,placeholder:'What matters this month?'}):''}
-    ${customFields('monthly',entry(data,selected))}</section>
-    <section class="card panel log-panel">${section('Habit history','Check off habits directly in the monthly grid.',button('Manage habits','manage-habits','settings'))}
+  return `<section class="card panel log-panel" id="log-monthly" tabindex="-1">${section('Habit history','Check off habits directly in the monthly grid.',button('Manage habits','manage-habits','settings'))}
+    ${customFields('monthly',entry(data,selected))}
     ${trackedHabits.length?`<div class="table-scroll habit-history" tabindex="0" aria-label="Scrollable monthly habit history">
       <table><thead><tr><th scope="col">Day</th>${trackedHabits.map(habit=>`<th scope="col">${esc(habit.name)}</th>`).join('')}</tr></thead>
       <tbody>${dates.map(({date,active,checks})=>`<tr class="${date===selected?'selected-day':''}"><th scope="row" aria-label="${esc(shortDate(date))}">${Number(date.slice(-2))}</th>
@@ -1238,9 +1235,7 @@ document.addEventListener('input', event=>{
   if (group==='intention') {
     if (control.value.trim()) data.intentions[monthKey(selected)]=control.value;
     else delete data.intentions[monthKey(selected)];
-    const intention=content.querySelector('#hero-intention');
-    intention.textContent=data.intentions[monthKey(selected)] ?? '';
-    intention.hidden=!intention.textContent;
+
   } else {
     const log = ensureDay();
     const values=log[group] ??= {};

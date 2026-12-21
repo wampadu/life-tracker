@@ -18,7 +18,7 @@ public class MainActivity extends Activity {
  private TextView text(String s,int size){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(Color.parseColor("#21153B"));t.setPadding(0,dp(6),0,dp(6));root.addView(t);return t;}
  private Button button(String label,Runnable action){Button b=new Button(this);b.setText(label);b.setAllCaps(false);b.setOnClickListener(v->{if(!busy)action.run();});root.addView(b);return b;}
  private void show(){
-  ScrollView scroll=new ScrollView(this);root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(22),dp(28),dp(22),dp(28));root.setBackgroundColor(Color.parseColor("#FAF8FC"));scroll.setFillViewport(true);scroll.addView(root);setContentView(scroll);
+  ScrollView scroll=new ScrollView(this);root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(22),dp(28),dp(22),dp(28));scroll.setOnApplyWindowInsetsListener((v,insets)->{if(Build.VERSION.SDK_INT>=30){android.graphics.Insets bars=insets.getInsets(android.view.WindowInsets.Type.systemBars());root.setPadding(dp(22)+bars.left,dp(18)+bars.top,dp(22)+bars.right,dp(18)+bars.bottom);}return insets;});root.setBackgroundColor(Color.parseColor("#FAF8FC"));scroll.setFillViewport(true);scroll.addView(root);setContentView(scroll);
   text("Widget Bridge",28);text("Life Tracker · Daily goals + ongoing notes",16);status=text(Vault.status(this),13);
   if(!LifeTracker.linked(this)){
    text("1. Open PowerNet on a device already connected.\n2. Select Link device and generate a one-time code.\n3. Paste that code below. The code expires after five minutes.",15);

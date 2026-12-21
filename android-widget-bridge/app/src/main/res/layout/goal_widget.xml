@@ -12,7 +12,7 @@
 <TextView android:id="@+id/row4" android:layout_width="match_parent" android:layout_height="29dp" android:gravity="center_vertical" android:textColor="#FFFFFF" android:textSize="14sp" android:maxLines="1" android:ellipsize="end" android:visibility="gone"/>
 <TextView android:id="@+id/row5" android:layout_width="match_parent" android:layout_height="29dp" android:gravity="center_vertical" android:textColor="#FFFFFF" android:textSize="14sp" android:maxLines="1" android:ellipsize="end" android:visibility="gone"/>
  <TextView android:id="@+id/more" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="11sp" android:textColor="#CFC1E4" android:maxLines="1" android:visibility="gone"/>
- <View android:layout_width="match_parent" android:layout_height="1dp" android:layout_marginTop="4dp" android:background="#544565"/>
+ <TextView android:layout_width="match_parent" android:layout_height="1dp" android:layout_marginTop="4dp" android:background="#544565"/>
  <LinearLayout android:layout_width="match_parent" android:layout_height="31dp" android:gravity="center_vertical" android:orientation="horizontal">
   <TextView android:id="@+id/note_title" android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent" android:gravity="center_vertical" android:text="Ongoing notes" android:textSize="15sp" android:textStyle="bold" android:textColor="#FFFFFF"/>
   <TextView android:id="@+id/edit" android:layout_width="36dp" android:layout_height="match_parent" android:gravity="center" android:text="✎" android:textSize="20sp" android:textColor="#FFFFFF" android:contentDescription="Edit ongoing notes"/>

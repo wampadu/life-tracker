@@ -864,7 +864,7 @@ function finishGoalChain(item,key){
   for(const node of goalChain(item,key)){
     if(!node.item.done){
       node.item.done=true;
-      if(node.key.startsWith('day:'))node.item.completedOn=selected;
+      node.item.completedOn=selected;
     }
   }
 }
@@ -889,22 +889,45 @@ function linkedGoalName(item,key){
 function taskDisplayName(item,key){
   return item.useParentName!==false?(linkedGoalName(item,key)||item.name):item.name;
 }
+// Keep one task record across periods; only unfinished explicitly linked goals carry over.
+function goalPeriod(key){
+  const [kind,period,q]=key.split(':');
+  if(kind==='week')return {start:period,end:shift(period,6)};
+  if(kind==='month'){const dates=daysOfMonth(period);return {start:dates[0],end:dates.at(-1)};}
+  if(kind==='quarter'){const index=Number(q);const first=period+'-'+String(index*3+1).padStart(2,'0'),last=period+'-'+String(index*3+3).padStart(2,'0');return {start:first+'-01',end:daysOfMonth(last).at(-1)};}
+  return {start:period,end:period};
+}
+function periodGoalRows(listKey){
+  const kind=listKey.split(':')[0],target=goalPeriod(listKey);
+  return Object.keys(data.tasks).filter(key=>key.startsWith(kind+':')).sort().flatMap(key=>{
+    const origin=goalPeriod(key);
+    if(origin.start>target.start)return [];
+    return (data.tasks[key]??[]).flatMap(item=>{
+      const original=origin.start===target.start;
+      if(!original&&!linkedWork(item,key))return [];
+      const completed=item.done?(item.completedOn||origin.end):'';
+      if(!original&&completed&&completed<target.start)return [];
+      const visibleDone=Boolean(item.done&&(!completed||completed<=target.end));
+      return [{key,item:{...item,done:visibleDone,finalized:!!item.done},carried:!original}];
+    });
+  });
+}
 function taskParentOptions(list,item){
   let parents=[];
   const [kind,period,q]=list.split(':');
   if(kind==='quarter') parents=data.goals.filter(g=>g.year===period).map(g=>({id:g.id,name:g.name}));
   if(kind==='month'){
     const quarter='quarter:'+period.slice(0,4)+':'+Math.floor((Number(period.slice(5,7))-1)/3);
-    parents=(data.tasks[quarter]??[]).map(g=>({id:g.id,name:taskDisplayName(g,quarter)}));
+    parents=periodGoalRows(quarter).map(({key,item:g})=>({id:g.id,name:taskDisplayName(g,key)}));
   }
   if(kind==='week'){
     const periods=new Set(weekOf(period).map(monthKey));
-    parents=Object.entries(data.tasks).filter(([key])=>key.startsWith('month:')&&periods.has(key.split(':')[1])).flatMap(([key,items])=>items.map(g=>({id:g.id,name:taskDisplayName(g,key),period:key.split(':')[1]})));
+    parents=[...periods].flatMap(period=>periodGoalRows('month:'+period).map(({key,item:g})=>({id:g.id,name:taskDisplayName(g,key)})));
   }
   if(kind==='day'){
     const current=selected>=period?selected:period;
     const weeks=new Set([weekOf(period)[0],weekOf(current)[0]]);
-    parents=Object.entries(data.tasks).filter(([key])=>key.startsWith('week:')&&weeks.has(key.split(':')[1])).flatMap(([key,items])=>items.map(g=>({id:g.id,name:taskDisplayName(g,key)})));
+    parents=[...weeks].flatMap(period=>periodGoalRows('week:'+period).map(({key,item:g})=>({id:g.id,name:taskDisplayName(g,key)})));
   }
   if(!goalParentKinds[kind])return '';
   parents=parents.filter((p,index,all)=>all.findIndex(x=>x.id===p.id)===index);
@@ -939,13 +962,13 @@ function dailyGoalRows(date){
 }
 function taskCard(listKey,title,glyph,tone,otherLists=[]) {
   const keys=[...otherLists,listKey];
-  const list=listKey.startsWith('day:')?dailyGoalRows(listKey.slice(4)):keys.flatMap(key=>(data.tasks[key] ?? []).map(item=>({item,key})));
+  const list=listKey.startsWith('day:')?dailyGoalRows(listKey.slice(4)):periodGoalRows(listKey);
   const count=list.filter(({item})=>item.done).length;
   const hasLinked=list.some(({item,key})=>linkedWork(item,key));
   const worked=list.filter(({item,key})=>linkedWork(item,key)&&workedOn(item,selected)).length;
   return `<article class="card panel goal-card"><div class="goal-card-top">${iconBox(glyph,tone)}<div><h2>${title}</h2><p>${hasLinked?worked+' worked on '+esc(shortDate(selected))+' · ':''}${count} of ${list.length} complete</p></div></div>
   ${progress(list.length?Math.round(count/list.length*100):0)}
-  ${list.length?`<div class="task-list">${list.map(({item,key})=>`<div class="task-row"><label><input type="checkbox" class="checkbox" data-task="${esc(item.id)}" data-list="${esc(key)}" ${goalRowChecked(item,key)?'checked':''} ${linkedWork(item,key)&&item.done?'disabled':''} aria-label="${esc((linkedWork(item,key)?'Worked on '+shortDate(selected)+': ':'Complete ')+taskDisplayName(item,key))}"><span>${esc(taskDisplayName(item,key))}${goalWorkLabel(item,key)}${parentName(item,key)?`<small>${parentName(item,key)===taskDisplayName(item,key)?'Linked to '+(goalParentLabels[key.split(':')[0]]+' goal'):'↳ '+esc(parentName(item,key))}</small>`:''}${key.startsWith('quarter:')&&monthlyChildren(item).length?`<small>${monthlyChildren(item).filter(x=>x.item.done).length}/${monthlyChildren(item).length} monthly goals complete</small>`:''}</span></label>${round('Edit '+taskDisplayName(item,key),'edit-task','edit','data-list="'+esc(key)+'" data-value="'+esc(item.id)+'"')}</div>`).join('')}</div>`:'<p class="empty">No goals added yet.</p>'}
+  ${list.length?`<div class="task-list">${list.map(({item,key,carried})=>`<div class="task-row"><label><input type="checkbox" class="checkbox" data-task="${esc(item.id)}" data-list="${esc(key)}" ${goalRowChecked(item,key)?'checked':''} ${linkedWork(item,key)&&(item.done||item.finalized)?'disabled':''} aria-label="${esc((linkedWork(item,key)?'Worked on '+shortDate(selected)+': ':'Complete ')+taskDisplayName(item,key))}"><span>${esc(taskDisplayName(item,key))}${goalWorkLabel(item,key)}${carried?'<small>Carried forward</small>':''}${parentName(item,key)?`<small>${parentName(item,key)===taskDisplayName(item,key)?'Linked to '+(goalParentLabels[key.split(':')[0]]+' goal'):'↳ '+esc(parentName(item,key))}</small>`:''}${key.startsWith('quarter:')&&monthlyChildren(item).length?`<small>${monthlyChildren(item).filter(x=>x.item.done).length}/${monthlyChildren(item).length} monthly goals complete</small>`:''}</span></label>${round('Edit '+taskDisplayName(item,key),'edit-task','edit','data-list="'+esc(key)+'" data-value="'+esc(item.id)+'"')}</div>`).join('')}</div>`:'<p class="empty">No goals added yet.</p>'}
   ${button('Add goal','add-task','plus','button secondary','data-list="'+esc(listKey)+'"')}</article>`;
 }
 function annualGoalCard(goal,index) {
@@ -989,7 +1012,7 @@ function goals() {
     cards=annualGoals.map(annualGoalCard).join('') || `<section class="card panel goal-empty">${iconBox('target','green')}<h2>${'Set a goal for '+year}</h2><p>Add a goal, break it into dated steps, and decide how you’ll celebrate it.</p>${button('New yearly goal','add-goal','plus','button primary')}</section>`;
     actions=`<div class="intro-actions">${yearControls()}${annualGoals.length?button('New yearly goal','add-goal','plus','button primary'):''}</div>`;
   }
-  const quarterCount=Object.entries(data.tasks).filter(([list])=>list.startsWith('quarter:'+year+':')).reduce((sum,[,items])=>sum+items.length,0);
+  const quarterCount=new Set([0,1,2,3].flatMap(i=>periodGoalRows('quarter:'+year+':'+i).map(({item})=>item.id))).size;
   const summary=quarterCount||annualGoals.length?`<div class="goal-overview" aria-label="Saved goals for ${year}">${quarterCount?button(quarterCount+' quarterly goals','goal-tab','target','button secondary','data-value="Quarterly"'):''}${annualGoals.length?button(annualGoals.length+' yearly goals','goal-tab','calendar','button secondary','data-value="Yearly"'):''}</div>`:'';
   return `${pageIntro('Goals',period,actions)}${tabstrip(['Daily','Weekly','Monthly','Quarterly','Yearly'],goalTab,'goal-tab','Goal periods')}${summary}<div class="goal-grid ${goalTab==='Monthly'?'monthly-goals':goalTab==='Daily'?'daily-goals':''}">${cards}${goalTab==='Daily'&&sectionVisible('journal')?journal():''}</div>`;
 }

@@ -1,3 +1,4 @@
+import {sameValue,mergeTrackerStates} from './tracker-sync.mjs?v=1';
 import {
   months, yearlyCategories, wellness, nutrition, journalFields,
   today, dateAt, key, shift, monthKey, yearKey, pretty, daysOfMonth, weekOf, newState,
@@ -124,6 +125,7 @@ function toast(message) {
 function save() {
   try {
     localStorage.setItem(storageKey,JSON.stringify(data));
+    scheduleTrackerSync();
     storageError = false;
     return true;
   } catch {
@@ -1063,7 +1065,7 @@ function editStep(goalId,id) {
 }
 function settings() {
   openDialog('Settings & backup',`<p class="modal-note">${storageError?'Storage needs attention. Export a backup to keep this session’s entries.':'Your entries are stored in this browser. Use a backup to copy them to another device or restore them later.'}</p>
-    ${themePicker()}<div class="setting-actions">${button('Customize Daily log','customize-log','settings')}${button('Export backup','backup','download')}${button('Import historical data','import-history','download')}<label class="button secondary upload-button">${icon('plus',17)}<span>Restore backup</span><input id="restore-file" type="file" accept=".json,application/json"></label></div>`);
+    ${workspaceSyncControls()}${themePicker()}<div class="setting-actions">${button('Customize Daily log','customize-log','settings')}${button('Export backup','backup','download')}${button('Import historical data','import-history','download')}<label class="button secondary upload-button">${icon('plus',17)}<span>Restore backup</span><input id="restore-file" type="file" accept=".json,application/json"></label></div>`);
 }
 function historicalImport() {
   openDialog('Import historical data',`<p class="modal-note">Import a Life Tracker history JSON file or paste history JSON. Existing entries, banner, goals and meal connections are preserved. Only missing fields are filled.</p>
@@ -1166,6 +1168,9 @@ document.addEventListener('click', event=>{
       if (save()) toast('Check-in saved.');
       render(); break;
     case 'settings': settings(); break;
+    case 'tracker-cloud-sync': void syncTrackerCloud(); break;
+    case 'tracker-cloud-local': void syncTrackerCloud('local'); break;
+    case 'tracker-cloud-remote': void syncTrackerCloud('remote'); break;
     case 'apply-theme': commitThemeColor(dialog.querySelector('#theme-hex-code')?.value); break;
     case 'customize-log': customizeLog(); break;
     case 'edit-banner': editBanner(); break;
@@ -1403,8 +1408,97 @@ window.addEventListener('storage', event=>{
     }
   } catch { storageError=true; }
 });
+
+const cloudApi='https://wendy-workspace-api.wendyampadu.workers.dev/life-tracker';
+const cloudBaselineKey='life-tracker-cloud-baseline-v1';
+let cloudTimer,cloudBusy=false,cloudConflict=null,cloudStatus='',cloudConnected=false;
+function workspaceSession(){
+  try{const value=JSON.parse(localStorage.getItem('workspace:session')||'null');return typeof value==='string'&&/^[A-Za-z0-9_-]{43}$/.test(value)?value:'';}catch{return '';}
+}
+function localTrackerSnapshot(){try{const x=JSON.parse(localStorage.getItem(storageKey)||'null');if(validState(x))return x;}catch{}return structuredClone(data);}
+function cloudBaseline(){try{const x=JSON.parse(localStorage.getItem(cloudBaselineKey)||'null');if(x&&Number.isInteger(x.revision)&&validState(x.state))return x;}catch{}return null;}
+function setCloudStatus(message){cloudStatus=message;const el=dialog.querySelector('[data-cloud-status]');if(el)el.textContent=message;const actions=dialog.querySelector('[data-cloud-conflict]');if(actions)actions.hidden=!cloudConflict;}
+function workspaceSyncControls(){
+ const linked=Boolean(workspaceSession());
+ return '<h3 class="section-divider">Cross-device sync</h3><p class="modal-note" data-cloud-status role="status">'+esc(cloudStatus||(linked?'Private Workspace connection available.':'Link this browser to your existing Workspace account to sync your logs.'))+'</p><div class="setting-actions">'+button('Sync now','tracker-cloud-sync','','button secondary')+'<a class="button secondary" href="https://wampadu.github.io/workspace/" target="_blank" rel="noopener">Open Workspace to link device</a></div><div data-cloud-conflict '+(cloudConflict?'':'hidden')+'><p class="modal-note">Both devices changed some of the same fields. Other changes will be combined automatically. Choose which version to keep for overlapping changes.</p><div class="setting-actions">'+button('Keep this device','tracker-cloud-local','','button secondary')+button('Keep cloud version','tracker-cloud-remote','','button secondary')+'</div></div>';
+}
+function scheduleTrackerSync(delay=1600){
+ if(!workspaceSession()||cloudConflict)return;
+ clearTimeout(cloudTimer);cloudTimer=setTimeout(()=>void syncTrackerCloud(),delay);
+}
+async function cloudRequest(token,method,payload){
+ const response=await fetch(cloudApi,{method,headers:{Authorization:'Bearer '+token,...(payload?{'Content-Type':'application/json'}:{})},...(payload?{body:JSON.stringify(payload)}:{}),cache:'no-store',credentials:'omit',signal:AbortSignal.timeout(15000)});
+ if(!response.ok){const err=Error('Cloud sync failed');err.status=response.status;throw err;}
+ return response.json();
+}
+function saveCloudResult(merged,revision,localBefore){
+ // Edits made during an in-flight request are kept and uploaded on the next run.
+ const latest=localTrackerSnapshot(),next=mergeTrackerStates(localBefore,latest,merged,'local').state;
+ const changed=!sameValue(latest,next);
+ if(!validState(next))throw Error('Invalid merged state');
+ localStorage.setItem(storageKey,JSON.stringify(next));
+ localStorage.setItem(cloudBaselineKey,JSON.stringify({revision,state:merged}));
+ data=next;
+ if(changed){
+   applyColorTheme();
+   const active=document.activeElement;
+   if(!dialog.open&&(!content.contains(active)||!active.matches('input:not([type="checkbox"]),textarea,select')))render();
+   else if(page==='checkin')updateFitnessView();
+ }
+ return !sameValue(next,merged);
+}
+async function syncTrackerCloud(choice=''){
+ if(cloudBusy||(!choice&&cloudConflict))return;
+ const token=workspaceSession();if(!token){setCloudStatus('Not connected. Open Workspace and link this device first. Your local entries are safe.');return;}
+ cloudBusy=true;
+ try{
+   const work=async()=>{
+    setCloudStatus('Syncing securely with PowerNet…');
+    for(let attempt=0;attempt<3;attempt++){
+     const remote=await cloudRequest(token,'GET');
+     if(workspaceSession()!==token)return;
+     if(!Number.isInteger(remote.revision)||remote.revision<0||(remote.state!==null&&!validState(remote.state)))throw Error('Invalid cloud response');
+     const local=localTrackerSnapshot(),base=cloudBaseline();
+     let merged=local;
+     if(remote.state){
+       const result=mergeTrackerStates(base&&base.revision<=remote.revision?base.state:newState(),local,remote.state,choice);
+       if(result.conflicts.length&&!choice){cloudConflict=result.conflicts;setCloudStatus('Sync paused: '+result.conflicts.length+' overlapping changes. Choose which version to keep. Your data is safe on both devices.');return;}
+       merged=result.state;
+     }
+     if(!validState(merged))throw Error('Invalid combined tracker');
+     let revision=remote.revision;
+     if(!remote.state||!sameValue(merged,remote.state)){
+       try{const result=await cloudRequest(token,'PUT',{state:merged,revision});revision=result.revision;}
+       catch(e){if(e.status===409)continue;throw e;}
+     }
+     if(workspaceSession()!==token)return;
+     const pending=saveCloudResult(merged,revision,local);
+     cloudConflict=null;cloudConnected=true;
+     setCloudStatus('Synced with PowerNet · '+new Date().toLocaleTimeString('en-CA',{hour:'numeric',minute:'2-digit'}));
+     if(pending)scheduleTrackerSync();
+     return;
+    }
+    setCloudStatus('Another device is updating the tracker. Your local entries are safe; sync will retry.');
+   };
+   if(navigator.locks?.request)await navigator.locks.request('life-tracker-cloud-sync-v1',{ifAvailable:true},lock=>lock?work():undefined);
+   else await work();
+ }catch(e){
+    cloudConnected=false;
+    const message=e.status===401?'Workspace session expired. Link this device again.':e.status===404?'Cloud sync service is not available yet.':e.status===413?'Cloud storage limit reached. Export a backup; no local data was deleted.':'Cloud sync temporarily unavailable. Local entries are saved.';
+    setCloudStatus(message);
+ }finally{cloudBusy=false;}
+}
+window.addEventListener('storage',event=>{
+ if(event.key==='workspace:session'){cloudConflict=null;void syncTrackerCloud();}
+ if(event.key===cloudBaselineKey&&!cloudBusy&&event.newValue){cloudConflict=null;}
+});
+window.addEventListener('focus',()=>{if(workspaceSession())void syncTrackerCloud();});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&workspaceSession())void syncTrackerCloud();});
+setInterval(()=>{if(!document.hidden&&workspaceSession())void syncTrackerCloud();},60000);
+
 render();
 requestFitnessSync();
+if(workspaceSession())void syncTrackerCloud();
 
 
 if (location.hash==='#journal') requestAnimationFrame(()=>jumpTo('log-journal'));

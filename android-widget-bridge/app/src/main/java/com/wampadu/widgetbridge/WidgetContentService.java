@@ -38,7 +38,7 @@ public class WidgetContentService extends RemoteViewsService {
     }
     rows.add(new Row(3,"Ongoing notes"));
     String notes=snap.optString("notes","");
-    if(notes.isEmpty())rows.add(new Row(4,"Tap the pencil to write ongoing notes."));
+    if(notes.isEmpty())rows.add(new Row(4,"Tap here to edit ongoing notes."));
     else {
      // Break very long text into bounded native list rows so all text can scroll.
      for(String line:notes.split("\\n",-1)){
@@ -70,12 +70,14 @@ public class WidgetContentService extends RemoteViewsService {
    }
    boolean heading=row.kind==0||row.kind==3;
    RemoteViews v=new RemoteViews(context.getPackageName(),heading?R.layout.widget_heading:R.layout.widget_row);
-   if(heading){v.setTextViewText(R.id.heading_text,row.text);v.setViewVisibility(R.id.heading_line,row.kind==3?View.VISIBLE:View.GONE);}
+   if(heading){v.setTextViewText(R.id.heading_text,row.text);v.setViewVisibility(R.id.heading_line,row.kind==3?View.VISIBLE:View.GONE);if(row.kind==3)v.setOnClickFillInIntent(R.id.heading_text,new Intent().putExtra("mode","notes"));}
    else {
     v.setTextViewText(R.id.row_text,row.text);v.setTextColor(R.id.row_text,row.kind==1?0xff555555:0xff111111);
     if(row.kind==2){
      Intent fill=new Intent().putExtra("key",row.key).putExtra("id",row.id).putExtra("date",row.date).putExtra("done",!row.done).putExtra("generation",LifeTracker.generation(context));
      v.setOnClickFillInIntent(R.id.row_root,fill);
+    }else if(row.kind==4){
+     v.setOnClickFillInIntent(R.id.row_root,new Intent().putExtra("mode","notes"));
     }
    }
    return v;

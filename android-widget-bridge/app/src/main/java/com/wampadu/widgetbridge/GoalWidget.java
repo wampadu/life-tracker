@@ -23,9 +23,9 @@ public class GoalWidget extends AppWidgetProvider {
   v.setOnClickPendingIntent(R.id.empty,open(c,"main"));
   Intent adapter=new Intent(c,WidgetContentService.class).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,widgetId).setData(Uri.parse("bridge://list/"+widgetId));
   v.setRemoteAdapter(R.id.content_list,adapter);v.setEmptyView(R.id.content_list,R.id.empty);
-  Intent template=new Intent(c,GoalWidget.class).setAction(ACTION).setData(Uri.parse("bridge://collection/"+widgetId));
+  Intent template=new Intent(c,WidgetTapActivity.class).setAction(ACTION).setData(Uri.parse("bridge://collection/"+widgetId));
   int flags=PendingIntent.FLAG_UPDATE_CURRENT|(android.os.Build.VERSION.SDK_INT>=31?PendingIntent.FLAG_MUTABLE:0);
-  v.setPendingIntentTemplate(R.id.content_list,PendingIntent.getBroadcast(c,widgetId,template,flags));
+  v.setPendingIntentTemplate(R.id.content_list,PendingIntent.getActivity(c,widgetId,template,flags));
   m.updateAppWidget(widgetId,v);
   m.notifyAppWidgetViewDataChanged(widgetId,R.id.content_list);
  }

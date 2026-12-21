@@ -1,0 +1,992 @@
+import {
+  months, yearlyCategories, wellness, nutrition, journalFields,
+  today, dateAt, key, shift, monthKey, yearKey, pretty, daysOfMonth, weekOf, newState,
+  entry, activeHabits, dailyProgress, periodProgress, average, hasJournal, validState, cycleFlows, cycleLog, cycleEstimate, fitnessMealEntries, syncFitnessMeals, mealText, mealSlot
+} from './tracker-model.mjs?v=65b7efa121';
+
+const icons = {
+  home:'<rect x="3" y="3" width="7" height="7" rx="1.3"/><rect x="14" y="3" width="7" height="7" rx="1.3"/><rect x="14" y="14" width="7" height="7" rx="1.3"/><rect x="3" y="14" width="7" height="7" rx="1.3"/>',
+  check:'<path d="m5 12 4 4L19 6"/>',
+  circle:'<circle cx="12" cy="12" r="8"/><path d="m8.5 12 2.4 2.4 4.6-4.6"/>',
+  calendar:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18m-13 5h2m4 0h2"/>',
+  book:'<path d="M12 21c-3-2-6-2.6-9-2V4c3-.6 6 0 9 2 3-2 6-2.6 9-2v15c-3-.6-6 0-9 2Zm0 0V6"/>',
+  target:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',
+  chart:'<path d="M3 3v18h18M8 16v-4m5 4V8m5 8V5"/>',
+  activity:'<path d="M3 12h4l3-7 4 14 3-7h4"/>',
+  heart:'<path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0l-1 1-1-1a5.5 5.5 0 1 0-7.8 7.8l1 1L12 21l7.8-7.6 1-1a5.5 5.5 0 0 0 0-7.8Z"/>',
+  sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19m0-14-1.5 1.5m-11 11L5 19"/>',
+  moon:'<path d="M20.9 13.3A9 9 0 1 1 10.7 3.1a7 7 0 0 0 10.2 10.2Z"/>',
+  drop:'<path d="M12 3c3.5 4.7 6 8 6 11a6 6 0 1 1-12 0c0-3 2.5-6.3 6-11Z"/>',
+  plus:'<path d="M12 5v14M5 12h14"/>',
+  edit:'<path d="m15 5 4 4M4 20l4.5-1 11-11a2.8 2.8 0 0 0-4-4l-11 11L4 20Z"/>',
+  left:'<path d="m14 6-6 6 6 6"/>', right:'<path d="m10 6 6 6-6 6"/>',
+  down:'<path d="m6 9 6 6 6-6"/>', close:'<path d="m6 6 12 12M18 6 6 18"/>',
+  settings:'<path d="M3 7h6m4 0h8M3 17h10m4 0h4"/><circle cx="11" cy="7" r="2"/><circle cx="15" cy="17" r="2"/>',
+  spark:'<path d="M12 2 14.6 9.4 22 12l-7.4 2.6L12 22l-2.6-7.4L2 12l7.4-2.6L12 2Z"/>',
+  journal:'<rect x="5" y="3" width="15" height="18" rx="2"/><path d="M3 7h4m-4 5h4m-4 5h4m4-9h5m-5 4h5"/>',
+  gift:'<rect x="3" y="8" width="18" height="4" rx="1"/><path d="M5 12v9h14v-9M12 8v13M12 8H8a2.5 2.5 0 1 1 2-4c1 1 2 4 2 4Zm0 0h4a2.5 2.5 0 1 0-2-4c-1 1-2 4-2 4Z"/>',
+  download:'<path d="M12 3v12m-4-4 4 4 4-4M5 17v4h14v-4"/>',
+  clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  menu:'<path d="M4 6h16M4 12h16M4 18h16"/>'
+};
+const icon = (name, size=20) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">${icons[name] ?? icons.circle}</svg>`;
+const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[char]);
+const content = document.querySelector('#content');
+const header = document.querySelector('#header');
+const navigation = document.querySelector('#bottom-nav');
+const dialog = document.querySelector('#dialog');
+const storageKey = 'life-tracker-data-v1';
+let data = newState();
+let storageError = false;
+try {
+  const stored = localStorage.getItem(storageKey);
+  if (stored) {
+    const parsed = JSON.parse(stored);
+    if (validState(parsed)) data = parsed;
+    else storageError = true;
+  }
+} catch { storageError = true; }
+const views = [
+  ['checkin','Daily log','journal'],['goals','Goals','target'],['insights','Insights','chart']
+];
+const oldRoutes = {overview:'checkin',journal:'checkin',month:'insights',year:'insights'};
+const oldInsightTabs = {'#month':'Monthly','#year':'Yearly'};
+const currentRoute = () => {
+  const hash = location.hash.slice(1);
+  return oldRoutes[hash] ?? (views.some(([id]) => id === hash) ? hash : 'checkin');
+};
+let page = currentRoute();
+let selected = today();
+let insightsTab = oldInsightTabs[location.hash] ?? 'Weekly';
+let goalTab = 'Weekly';
+let toastTimer;
+
+const shortDate = value => pretty(value,{month:'short',day:'numeric'});
+const longDate = value => pretty(value,{weekday:'long',month:'long',day:'numeric',year:'numeric'});
+const fullMonth = () => pretty(selected,{month:'long',year:'numeric'});
+const uid = () => crypto.randomUUID();
+const button = (label, action, glyph='', css='button secondary', extra='') => `<button type="button" class="${css}" data-action="${action}" ${extra}>${glyph ? icon(glyph,17):''}<span>${esc(label)}</span></button>`;
+const round = (label,action,glyph,extra='') => `<button type="button" class="icon-button" data-action="${action}" aria-label="${esc(label)}" title="${esc(label)}" ${extra}>${icon(glyph,18)}</button>`;
+const iconBox = (glyph,tone='green') => `<span class="icon-box ${tone}">${icon(glyph,20)}</span>`;
+const progress = percent => `<div class="progress-track" role="progressbar" aria-label="Completion" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}"><span style="width:${percent}%"></span></div>`;
+const tabstrip = (items,current,action,label) => `<div class="tabstrip" aria-label="${label}" role="group">${items.map(name => `<button type="button" data-action="${action}" data-value="${name}" aria-pressed="${name===current}" class="${name===current?'selected':''}">${name}</button>`).join('')}</div>`;
+function toast(message) {
+  const text = document.querySelector('#toast');
+  text.textContent = message;
+  text.classList.add('visible');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => text.classList.remove('visible'),2700);
+}
+function save() {
+  try {
+    localStorage.setItem(storageKey,JSON.stringify(data));
+    storageError = false;
+    return true;
+  } catch {
+    storageError = true;
+    toast('This browser could not save your changes. Export a backup to keep them.');
+    return false;
+  }
+}
+function ensureDay() {
+  return data.days[selected] ??= {};
+}
+function go(view, date, sectionId) {
+  if (date) selected = date;
+  if (page !== view) {
+    page = view;
+    history.pushState(null,'','#'+view);
+  }
+  render();
+  if (sectionId) jumpTo(sectionId);
+  else window.scrollTo(0,0);
+}
+function jumpTo(sectionId) {
+  const target = document.getElementById(sectionId);
+  target?.focus({preventScroll:true});
+  target?.scrollIntoView({block:'start'});
+}
+window.addEventListener('popstate', () => {
+  insightsTab = oldInsightTabs[location.hash] ?? insightsTab;
+  page = currentRoute();
+  render();
+  if (location.hash==='#journal') jumpTo('log-journal');
+});
+function renderShell() {
+  navigation.innerHTML = `<div class="nav-inner">${views.map(([id,label,glyph]) => `<a class="nav-link ${page===id?'active':''}" href="#${id}" data-action="go" data-value="${id}" ${page===id?'aria-current="page"':''}>${icon(glyph,20)}<span>${label}</span></a>`).join('')}</div>`;
+  header.innerHTML = `<div class="top-inner">
+    <a class="brand" href="#checkin" data-action="go" data-value="checkin"><img src="icon.png" alt="" width="35" height="35"><strong>Life Tracker</strong></a>
+    <div class="top-tools">${selected===today()?'':button('Today','today','','button text-button')}<label class="top-date">${icon('calendar',17)}<span>${pretty(selected,{month:'short',day:'numeric',year:'numeric'})}</span><input type="date" id="selected-date" min="2000-01-01" max="2099-12-31" aria-label="Selected date" value="${selected}"></label>
+    ${round('Settings & backup','settings','settings')}</div></div>`;
+}
+
+function pageIntro(title,description,actions='') {
+  return `<div class="page-heading"><div><h1>${title}</h1><p>${description}</p></div>${actions}</div>`;
+}
+function section(title,description,action='') {
+  return `<div class="section-heading"><div><h2>${title}</h2>${description?`<p>${description}</p>`:''}</div>${action}</div>`;
+}
+function stat(label,value,note,glyph,tone) {
+  return `<article class="stat card"><div class="stat-head">${iconBox(glyph,tone)}<span>${label}</span></div><strong>${value}</strong><small>${note}</small></article>`;
+}
+function chart(dates) {
+  return `<div class="chart ${dates.length>7?'wide-chart':''}"><div class="chart-axis"><span>100%</span><span>75%</span><span>50%</span><span>25%</span><span>0%</span></div>
+  <div class="chart-body"><div class="chart-grid"></div><div class="chart-cols" style="--columns:${dates.length}">
+  ${dates.map(date => {
+    const row = dailyProgress(data,date);
+    const name = dates.length>7?String(Number(date.slice(-2))):pretty(date,{weekday:'short'});
+    const label = row.logged ? row.percent+'% complete' : 'No check-in';
+    return `<button class="chart-day ${selected===date?'current':''}" data-action="open-day" data-value="${date}" aria-label="${esc(shortDate(date)+', '+label)}" title="${esc(label)}"><span class="plot-slot"><span class="bar ${row.logged?'logged':''}" style="--value:${row.percent}%"></span></span><span class="chart-label">${name}</span></button>`;
+  }).join('')}</div></div></div>`;
+}
+function habitRows(limit=Infinity) {
+  const list = activeHabits(data,selected).slice(0,limit);
+  const log = entry(data,selected);
+  return list.length ? `<div class="habit-list">${list.map(habit => {
+    const done = log.habits?.[habit.id] === true;
+    return `<div class="habit-item"><label class="habit-row"><span class="habit-icon">${icon(habit.icon,18)}</span><span class="habit-name"><strong>${esc(habit.name)}</strong><small>${esc(habit.group || 'Personal')}</small></span><input class="checkbox" type="checkbox" data-habit="${esc(habit.id)}" ${done?'checked':''}></label>${customFields('habits',log,habit.id)}</div>`;
+  }).join('')}</div>` : `<p class="empty">Add a habit to start tracking your routine.</p>`;
+}
+
+const field = (label,id,value,options={}) => {
+  const hint = options.hint ? `<small>${esc(options.hint)}</small>` : '';
+  const attrs = options.path ? `data-group="${options.path}" name="${id}"` : `name="${id}"`;
+  const input = options.textarea ? `<textarea ${attrs} rows="${options.rows ?? 3}" maxlength="12000" placeholder="${esc(options.placeholder)}">${esc(value)}</textarea>`
+    : `<input ${attrs} type="${options.type ?? 'text'}" ${options.type==='number' ? `min="${options.min}" max="${options.max}" step="${options.step ?? 1}"` : 'maxlength="300"'} placeholder="${esc(options.placeholder)}" value="${esc(value)}" ${options.required?'required':''}>`;
+  return `<label class="field"><span>${esc(label)}</span>${hint}${input}</label>`;
+};
+const ratings = {
+  sleepQuality:['😣','🙁','😐','🙂','😴','Very poor','Excellent'],
+  energy:['🪫','🥱','😐','🙂','⚡','Depleted','Energized'],
+  mood:['😞','🙁','😐','🙂','😄','Very low','Very good'],
+  focus:['🌫️','😵‍💫','😐','🙂','🎯','Scattered','Focused'],
+  weather:['🌧️','🌦️','⛅','🌤️','☀️','Gloomy','Bright'],
+  productivity:['🫠','🙁','😐','🙂','✨','Very low','Very high'],
+  stress:['😌','🙂','😐','😟','😣','Very low','Very high'],
+  daydreaming:['🟢','🙂','😐','😵‍💫','📱','Very little','A lot'],
+};
+const ratingValues = [1,3,5,8,10];
+function ratingCard(id,label,value,scale=10,storage='wellness') {
+  const rating = ratings[id] ?? ['😣','🙁','😐','🙂','😄','Low','High'];
+  const scores=scale===5?[1,2,3,4,5]:ratingValues;
+  return `<div class="rating-card" data-rating-card="${id}" data-storage="${storage}">
+    <div class="rating-title"><label for="rating-${id}">${esc(label)}</label><output for="rating-${id}" data-rating-output>${value==null?'Unrated':value+' / '+scale}</output></div>
+    <div class="rating-faces">${scores.map((score,index) => `<button type="button" data-action="emoji-rate" data-rating="${id}" data-value="${score}" aria-pressed="${value===score}" aria-label="${esc(label)}, ${score} out of ${scale}" title="${score} out of ${scale}">${rating[index]}</button>`).join('')}</div>
+    <input id="rating-${id}" type="range" name="${id}" min="1" max="${scale}" value="${value??Math.floor((scale+1)/2)}" data-rating="${id}" class="rating-range" ${value==null?'aria-valuetext="Unrated"':''}>
+    <div class="rating-scale"><span>${rating[5]}</span><span>${rating[6]}</span></div>
+    <button type="button" class="rating-clear" data-action="clear-rating" data-rating="${id}" ${value==null?'hidden':''}>Clear rating</button>
+  </div>`;
+}
+function setRating(id,value) {
+  const card = content.querySelector('[data-rating-card="'+CSS.escape(id)+'"]');
+  if (!card) return;
+  const range = card.querySelector('input');
+  const scale = Number(range.max);
+  if (value!==null && (!Number.isInteger(value) || value<1 || value>scale)) return;
+  const log = ensureDay();
+  const values = log[card.dataset.storage] ??= {};
+  const clear = card.querySelector('.rating-clear');
+  if (value === null) {
+    delete values[id];
+    range.value=Math.floor((scale+1)/2);
+    range.setAttribute('aria-valuetext','Unrated');
+  } else {
+    values[id]=value;
+    range.value=value;
+    range.setAttribute('aria-valuetext',value+' out of '+scale);
+  }
+  clear.hidden=value===null;
+  card.querySelector('[data-rating-output]').textContent=value===null?'Unrated':value+' / '+scale;
+  card.querySelectorAll('.rating-faces button').forEach(button=>button.setAttribute('aria-pressed',String(Number(button.dataset.value)===value)));
+  if (value===null) range.focus();
+  save();
+}
+
+const defaultSections = [['habits','Habits'],['wellness','Wellness'],['journal','Journal'],['monthly','Monthly'],['meals','Meals'],['cycle','Cycle']];
+const observationFields = [['anxious','Felt anxious'],['lowMood','Felt depressed']];
+const defaultFields = {
+  wellness: [...wellness.filter(([id])=>id!=='screenMinutes'),...observationFields],
+  journal:journalFields,
+  monthly:[['intention','Intention']],
+  meals:nutrition,
+};
+const blankLayout = () => ({sections:[],fields:[],hiddenSections:[],hiddenFields:[]});
+const getLayout = () => data.logLayout ?? blankLayout();
+const writableLayout = () => data.logLayout ??= blankLayout();
+const logSections = () => [...defaultSections.slice(0,-2),...getLayout().sections.map(({id,name})=>[id,name]),...defaultSections.slice(-2)];
+const fieldVisible = id => !getLayout().hiddenFields.includes(id);
+const sectionVisible = id => !getLayout().hiddenSections.includes(id);
+
+function customFields(sectionId,day,habitId='') {
+  const items=getLayout().fields.filter(item=>item.section===sectionId && (item.habit ?? '')===habitId && fieldVisible(item.id));
+  if (!items.length) return '';
+  return `<div class="fields custom-fields">${items.map(item=>item.kind==='write'
+    ? field(item.name,item.id,day.custom?.[item.id],{path:'custom',textarea:true,rows:2})
+    : ratingCard(item.id,item.name,day.custom?.[item.id],item.kind==='scale5'?5:10,'custom')).join('')}</div>`;
+}
+function customizeLog() {
+  const items=logSections();
+  openDialog('Customize Daily log',`<div class="task-list">${items.map(([id,name])=>`<div class="task-row"><div class="manage-name"><strong>${esc(name)}</strong>${sectionVisible(id)?'':'<small>Hidden</small>'}</div>${button('Edit '+name,'edit-log-section','','button secondary','data-value="'+esc(id)+'"')}</div>`).join('')}</div>
+  <div class="modal-actions">${button('Add section','new-log-section','plus','button primary')}${button('Done','close-dialog')}</div>`);
+}
+function editLogSection(id) {
+  const row=logSections().find(([key])=>key===id);
+  if (!row) return customizeLog();
+  const [,name]=row;
+  const layout=getLayout();
+  const added=layout.sections.some(item=>item.id===id);
+  const fields=[
+    ...(defaultFields[id] ?? []).map(([key,label])=>({id:key,name:label})),
+    ...layout.fields.filter(item=>item.section===id),
+  ];
+  const attrs='data-value="'+esc(id)+'"';
+  openDialog('Edit '+name,`<div class="setting-actions">
+    ${button(sectionVisible(id)?'Hide section':'Show section','toggle-log-section','', 'button secondary',attrs)}
+    ${added?button('Rename section','new-log-section','edit','button secondary',attrs):''}
+    ${id==='habits'?button('Manage habits','manage-habits','settings'):''}</div>
+    ${fields.length?`<div class="task-list">${fields.map(item=>`<div class="task-row"><div class="manage-name"><strong>${esc(item.name)}</strong>${fieldVisible(item.id)?'':'<small>Hidden</small>'}</div>
+    <div class="edit-field-actions">${item.kind?round('Rename '+item.name,'edit-log-field','edit','data-value="'+item.id+'" data-section="'+esc(id)+'"'):''}
+    ${button(fieldVisible(item.id)?'Hide':'Show','toggle-log-field','','button secondary','aria-label="'+(fieldVisible(item.id)?'Hide ':'Show ')+esc(item.name)+'" data-value="'+esc(item.id)+'" data-section="'+esc(id)+'"')}</div></div>`).join('')}</div>`:''}
+    <div class="modal-actions">${button('Add field','edit-log-field','plus','button primary','data-section="'+esc(id)+'"')}${button('Back','customize-log')}</div>`);
+}
+function editSectionName(id) {
+  const section=getLayout().sections.find(item=>item.id===id);
+  openDialog(section?'Rename section':'Add a section',`<input type="hidden" name="id" value="${esc(id)}">
+    ${field('Section name','name',section?.name,{required:true,placeholder:'e.g., Reading'})}${modalActions()}`,'log-section-form');
+}
+function editLogField(sectionId,id) {
+  const item=getLayout().fields.find(item=>item.id===id);
+  if (!logSections().some(([key])=>key===sectionId)) return;
+  const choices=[['write','Written field'],['scale5','Emoji slider 1–5'],['scale10','Emoji slider 1–10']];
+  const habitOptions=sectionId==='habits'
+    ? `<label class="field"><span>Attach to a habit</span><select name="habit"><option value="">None</option>${data.habits.map(habit=>`<option value="${esc(habit.id)}" ${item?.habit===habit.id?'selected':''}>${esc(habit.name)}</option>`).join('')}</select></label>`:'';
+  openDialog(item?'Edit field':'Add a field',`<input type="hidden" name="id" value="${esc(id)}"><input type="hidden" name="section" value="${esc(sectionId)}">
+    ${field('Field name','name',item?.name,{required:true,placeholder:'e.g., What helped me focus?'})}
+    ${item?'':`<label class="field"><span>Field type</span><select name="kind">${choices.map(([value,label])=>`<option value="${value}">${label}</option>`).join('')}</select></label>`}
+    ${habitOptions}${modalActions()}`,'log-field-form');
+}
+function toggleLayoutItem(key,id) {
+  const list=writableLayout()[key];
+  const index=list.indexOf(id);
+  if (index<0) list.push(id);
+  else list.splice(index,1);
+  save();
+  render();
+}
+
+
+function dayPicker() {
+  return `<div class="log-date-strip">${dayControls()}<div class="day-options">${weekOf(selected).map(date=>{
+    const log=entry(data,date);
+    const tracked=Object.values(log).some(value=>typeof value==='object' && value!==null ? Object.keys(value).length : Boolean(value));
+    return `<button type="button" class="date-option" data-action="log-date" data-value="${date}" aria-label="${esc(longDate(date))}" aria-pressed="${date===selected}"><span>${pretty(date,{weekday:'short'})}</span><strong>${Number(date.slice(-2))}</strong>${tracked?'<i aria-label="Has an entry"></i>':''}</button>`;
+  }).join('')}</div></div>`;
+}
+function checkin() {
+  const day=entry(data,selected);
+  const status=dailyProgress(data,selected);
+  const intention=sectionVisible('monthly') && fieldVisible('intention') ? data.intentions[monthKey(selected)] : '';
+  const sections=logSections().filter(([id])=>sectionVisible(id));
+  const builtIn = {
+    habits:()=>`<section class="card panel log-panel" id="log-habits" tabindex="-1">${section('Habits',status.done+' of '+status.total+' complete',button('Manage habits','manage-habits','settings'))}
+      ${progress(status.percent)}${habitRows()}${customFields('habits',day)}
+      <div class="check-in-footer">${button(day.checkedIn?'Check-in saved':'Save habit check-in','save-check-in','check',day.checkedIn?'button secondary':'button primary')}</div></section>`,
+    wellness:()=>`<section class="card panel log-panel" id="log-wellness" tabindex="-1">${section('Wellness','Tap a face for a quick rating or slide to choose a number.')}
+      <div class="fields rating-grid">${wellness.filter(([id])=>fieldVisible(id) && Object.hasOwn(ratings,id)).map(([id,label])=>ratingCard(id,label,day.wellness?.[id])).join('')}</div>
+      <div class="fields wellness-numbers">${wellness.filter(([id])=>id!=='screenMinutes' && fieldVisible(id) && !Object.hasOwn(ratings,id)).map(([id,label,min,max,step])=>field(label,id,day.wellness?.[id],{path:'wellness',type:'number',min,max,step,hint:id==='water'?'Percent of your water goal':id==='bowel'?'Type 1–7':'Hours'})).join('')}</div>
+      ${observationFields.some(([id])=>fieldVisible(id))?`<h3 class="section-divider">Daily observations</h3><div class="observations">${observationFields.filter(([id])=>fieldVisible(id)).map(([id,label])=>`<label class="observation"><input class="checkbox" type="checkbox" data-group="observations" name="${id}" ${day.observations?.[id]?'checked':''}><span>${label}</span></label>`).join('')}</div>`:''}
+      ${customFields('wellness',day)}</section>`,
+    journal,
+    monthly:monthlyLog,
+    meals:()=>mealPanel(day),
+    cycle:()=>`<section class="card panel log-panel cycle-panel" id="log-cycle" tabindex="-1"><div data-cycle-panel>${cyclePanel()}</div>${customFields('cycle',day)}</section>`,
+  };
+  return `<section class="hero log-hero" aria-label="Daily log">
+    <div class="hero-art" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><span class="art-dot"></span><span class="art-spark">${icon('spark',31)}</span></div>
+    <div class="hero-content"><span class="hero-date">${icon('sun',16)} ${esc(pretty(selected,{weekday:'long',month:'long',day:'numeric'}))}</span>
+      <h1>Daily log</h1><p id="hero-intention" ${intention?'':'hidden'}>${esc(intention)}</p></div>
+    ${button('Customize','customize-log','settings','button hero-customize')}</section>
+    ${dayPicker()}
+    <nav class="log-jump" aria-label="Daily log sections">${sections.map(([id,label])=>`<a href="#log-${id}" data-action="jump" data-value="log-${id}">${esc(label)}</a>`).join('')}</nav>
+    <div class="log-stack">${sections.map(([id,label])=>Object.hasOwn(builtIn,id)?builtIn[id]():`<section class="card panel log-panel" id="log-${id}" tabindex="-1">${section(esc(label),'')}${customFields(id,day)||button('Add field','edit-log-field','plus','button secondary','data-section="'+id+'"')}</section>`).join('')}</div>`;
+}
+
+
+const fitnessOrigin = 'https://fitness-145.restedherring2.chatgpt.site';
+const fitnessTokenKey='life-tracker-fitness-connection-v1';
+const fitnessTokenPattern=/^\d+\.[a-f0-9-]{36}\.[a-f0-9]{64}$/;
+let fitnessToken='';
+try {
+  const saved=localStorage.getItem(fitnessTokenKey) ?? '';
+  if (fitnessTokenPattern.test(saved)) fitnessToken=saved;
+} catch {}
+let fitnessPairing;
+let fitnessRequest;
+let lastFitnessRequest=0;
+let fitnessSyncMessage=fitnessToken?'Syncing with My Fitness Studio…':'Connect once to sync meals when you open Life Tracker.';
+
+function updateFitnessSyncMessage(message) {
+  fitnessSyncMessage=message;
+  const status=content.querySelector('[data-fitness-sync-status]');
+  if (status) status.textContent=message;
+  const action=content.querySelector('[data-action="import-fitness-meals"] span');
+  if (action) action.textContent=fitnessToken?'Sync meals':'Connect Fitness Studio';
+}
+function updateFitnessView() {
+  if (page==='checkin') {
+    const imported=fitnessMealEntries(entry(data,selected).fitnessMeals) ?? [];
+    content.querySelectorAll('[data-fitness-meals]').forEach(container=>{
+      container.innerHTML=importedMealList(imported,container.dataset.fitnessMeals);
+    });
+    content.querySelectorAll('.date-option').forEach(button=>{
+      const hasEntry=Object.values(entry(data,button.dataset.value))
+        .some(value=>typeof value==='object' && value!==null ? Object.keys(value).length : Boolean(value));
+      if (!hasEntry) button.querySelector('i')?.remove();
+      else if (!button.querySelector('i')) button.insertAdjacentHTML('beforeend','<i aria-label="Has an entry"></i>');
+    });
+  } else if (page==='insights') {
+    const count=content.querySelector('[data-drinks-count]');
+    if (count) count.textContent=drinksOrSnacksDays(insightsTab==='Monthly'?daysOfMonth(monthKey(selected)):weekOf(selected));
+  }
+}
+function requestFitnessSync(force=false) {
+  if (!fitnessToken || fitnessRequest || (!force && Date.now()-lastFitnessRequest<2000)) return;
+  lastFitnessRequest=Date.now();
+  updateFitnessSyncMessage('Syncing with My Fitness Studio…');
+  fitnessRequest=fetch(fitnessOrigin+'/api/life-tracker-meals',{
+    headers:{Authorization:'Bearer '+fitnessToken},cache:'no-store',credentials:'omit',signal:AbortSignal.timeout(10000)
+  }).then(async response=>{
+    if (response.status===401) {
+      fitnessToken='';
+      try { localStorage.removeItem(fitnessTokenKey); } catch {}
+      updateFitnessSyncMessage('Reconnect My Fitness Studio to resume automatic sync.');
+      return;
+    }
+    if (!response.ok) throw new Error('Meal sync failed');
+    const result=await response.json();
+    const changed=syncFitnessMeals(data,result.entries);
+    if (changed===null) throw new Error('Invalid meal sync response');
+    const stored=!changed || save();
+    updateFitnessSyncMessage(stored?'Synced with My Fitness Studio':'Could not save synced meals on this device.');
+    if (changed) updateFitnessView();
+  }).catch(()=>updateFitnessSyncMessage('Fitness Studio sync is temporarily unavailable.'))
+    .finally(()=>{fitnessRequest=undefined;});
+}
+function importFitnessMeals() {
+  if (fitnessToken) {
+    requestFitnessSync(true);
+    return;
+  }
+  if (fitnessPairing && !fitnessPairing.popup.closed) {
+    fitnessPairing.popup.focus();
+    return;
+  }
+  const nonce=uid();
+  const popup=window.open(fitnessOrigin+'/connect-life-tracker.html#'+nonce,'_blank','popup,width=480,height=540');
+  if (!popup) {
+    toast('Allow pop-ups for Life Tracker to connect My Fitness Studio.');
+    return;
+  }
+  fitnessPairing={nonce,popup};
+}
+window.addEventListener('message',event=>{
+  const message=event.data;
+  const pairing=fitnessPairing;
+  if (!pairing || event.origin!==fitnessOrigin || event.source!==pairing.popup || message?.nonce!==pairing.nonce) return;
+  if (message.type==='fitness-studio:connection-open') {
+    pairing.popup.postMessage({type:'life-tracker:confirm-connection',nonce:pairing.nonce},fitnessOrigin);
+    return;
+  }
+  if (message.type!=='fitness-studio:connection-ready' || typeof message.token!=='string' || !fitnessTokenPattern.test(message.token)) return;
+  fitnessPairing=undefined;
+  fitnessToken=message.token;
+  try { localStorage.setItem(fitnessTokenKey,fitnessToken); }
+  catch { toast('This browser could not save the meal connection.'); }
+  requestFitnessSync(true);
+});
+document.addEventListener('visibilitychange',()=>{if (!document.hidden) requestFitnessSync();});
+window.addEventListener('pageshow',event=>{if (event.persisted) requestFitnessSync();});
+window.addEventListener('online',()=>requestFitnessSync());
+function importedMealList(imported,id) {
+  const items=imported.filter(meal=>mealSlot(meal.type)===id);
+  return items.length?`<div class="imported-meals"><strong>My Fitness Studio</strong><ul>${items.map(({name,portion})=>`<li>${esc(name)}${portion?' · '+esc(portion):''}</li>`).join('')}</ul></div>`:'';
+}
+function drinksOrSnacksDays(dates) {
+  return dates.filter(value=>{
+    const log=entry(data,value);
+    return Boolean(mealText(log,'drinks')?.trim() || fitnessMealEntries(log.fitnessMeals)?.some(item=>mealSlot(item.type)==='drinks'));
+  }).length;
+}
+function mealPanel(day) {
+  const imported=fitnessMealEntries(day.fitnessMeals) ?? [];
+  const importedList=id=>`<div data-fitness-meals="${id}">${importedMealList(imported,id)}</div>`;
+  return `<section class="card panel log-panel" id="log-meals" tabindex="-1">
+    ${section('Meals and drinks','Log what you had or mark a meal as skipped.',button(fitnessToken?'Sync meals':'Connect Fitness Studio','import-fitness-meals','download'))}
+    <p class="fitness-sync-status" data-fitness-sync-status role="status">${fitnessSyncMessage}</p>
+    <div class="fields">${nutrition.filter(([id])=>fieldVisible(id)).map(([id,label])=>`<div class="meal-field">
+      ${field(label,id,mealText(day,id),{path:'nutrition',placeholder:'Add '+label.toLowerCase()})}
+      ${['breakfast','lunch','dinner'].includes(id)?`<label class="observation"><input class="checkbox" type="checkbox" data-group="observations" name="${id}Skipped" ${day.observations?.[id+'Skipped']?'checked':''}> Mark as skipped</label>`:''}
+      ${importedList(id)}</div>`).join('')}</div>
+    ${importedList('other')}
+    ${customFields('meals',day)}</section>`;
+}
+
+function cyclePanel() {
+  const log=cycleLog(data,selected);
+  const future=selected>today();
+  const estimate=cycleEstimate(data,future?today():selected);
+  const caption=estimate.phaseLogged?'Logged phase':'Estimated phase';
+  const forecast=estimate.next?shortDate(estimate.next):'—';
+  const phase=estimate.phase && !future?estimate.phase:'—';
+  let method='Log two period starts, or log one start and enter your usual cycle length in Cycle settings.';
+  if (estimate.next && estimate.elapsed>=0) method='Estimated date has passed. Record your next period start to update the forecast.';
+  else if (estimate.next) method=estimate.intervalCount
+    ? 'Estimated from '+estimate.intervalCount+' recorded cycle'+(estimate.intervalCount===1?'':'s')+'.'
+    : 'Estimated using your usual '+estimate.length+'-day cycle.';
+  return `${section('Cycle tracker','Log your period and see cycle phases and your next estimated start.',round('Cycle settings','cycle-settings','settings'))}
+    <div class="cycle-summary">
+      <div><span>Cycle day</span><strong>${future?'—':estimate.day??'—'}</strong></div>
+      <div><span>${future?'Cycle phase':caption}</span><strong>${phase}</strong></div>
+      <div><span>${estimate.elapsed>=0 && estimate.next?'Last estimate':'Next estimated period'}</span><strong>${forecast}</strong></div>
+    </div>
+    ${phase!=='—'?`<div class="cycle-phases" aria-label="Cycle phases">${['Period','Follicular','Ovulation','Luteal'].map(name=>`<span class="cycle-phase ${name.toLowerCase()} ${phase===name?'current':''}" ${phase===name?'aria-current="step"':''}>${name}</span>`).join('')}</div>`:''}
+    <p class="cycle-method">${method}</p>
+    ${future?'<p class="empty">Choose today or a past date to log bleeding.</p>':`<div class="cycle-controls">
+      <label class="field"><span>Bleeding for this day</span><select name="flow" data-cycle-field><option value="">No entry</option>${Object.entries(cycleFlows).map(([id,label])=>`<option value="${id}" ${id===log.flow?'selected':''}>${label}</option>`).join('')}</select></label>
+      <label class="observation cycle-start"><input class="checkbox" type="checkbox" name="cycle-start" data-cycle-field ${estimate.starts.includes(selected)?'checked':''}> Period started this day</label>
+    </div>`}
+    <div class="cycle-history"><div><h3>Recent period starts</h3><div class="entries">${estimate.starts.length?estimate.starts.slice(-4).reverse().map(date=>button(pretty(date,{month:'short',day:'numeric',year:'numeric'}),'cycle-date','calendar','button secondary','data-value="'+date+'"')).join(''):'<span class="empty">No period starts logged.</span>'}</div></div>
+    ${button('Log a past start','past-cycle','plus')}</div>
+    <p class="cycle-note">Dates and phases are estimates. Use this for tracking only, and use a separate method for contraception. <a href="https://www.asrm.org/practice-guidance/practice-committee-documents/optimizing-natural-fertility-a-committee-opinion-2021/" target="_blank" rel="noopener noreferrer">How estimates work</a></p>`;
+}
+function refreshCycle() {
+  const panel=content.querySelector('[data-cycle-panel]');
+  if (panel) panel.innerHTML=cyclePanel();
+}
+function updateCycleField(control) {
+  const log=ensureDay();
+  const cycle=log.cycle ??= {};
+  const name=control.name;
+  if (name==='flow') {
+    if (log.observations) delete log.observations.period;
+    if (control.value) cycle.flow=control.value;
+    else delete cycle.flow;
+    if (!cycleLog(data,selected).period) delete cycle.start;
+  } else if (control.checked) {
+    cycle.start=true;
+    if (!cycleLog(data,selected).period) cycle.flow='bleeding';
+  } else {
+    cycle.start=false;
+  }
+  save();
+  refreshCycle();
+  content.querySelector('#log-cycle [name="'+name+'"]').focus({preventScroll:true});
+}
+function cycleSettings() {
+  openDialog('Cycle settings',`<p class="modal-note">Use your usual cycle length until there are two recorded starts. After that, estimates use your recent recorded cycles.</p>
+  ${field('Usual cycle length in days','length',data.cycleSettings?.typicalLength,{type:'number',min:15,max:120,placeholder:'Optional'})}${modalActions()}`,'cycle-form');
+}
+function pastCycle() {
+  openDialog('Log a past period start',`<p class="modal-note">Choose the first day of bleeding. You can add flow details on that day’s log.</p>
+  <label class="field"><span>Start date</span><input name="startDate" type="date" required min="2000-01-01" max="${today()}" value="${selected>today()?today():selected}"></label>${modalActions()}`,'past-cycle-form');
+}
+
+function dayControls() {
+  return `<div class="pager">${round('Previous day','shift-day','left','data-value="-1"')}${round('Next day','shift-day','right','data-value="1"')}</div>`;
+}
+function changeMonthDate(amount) {
+  const current = dateAt(selected);
+  const next = new Date(current.getFullYear(),current.getMonth()+amount,1,12);
+  const last = new Date(next.getFullYear(),next.getMonth()+1,0).getDate();
+  next.setDate(Math.min(current.getDate(),last));
+  return key(next);
+}
+function calendar() {
+  const date = monthKey(selected);
+  const dates = daysOfMonth(date);
+  const offset = (dateAt(dates[0]).getDay()+6)%7;
+  const prediction = cycleEstimate(data,today()).next;
+  const hasCycle = dates.some(value=>cycleLog(data,value).period || (value===prediction && value>=today()));
+  return `<div class="month-calendar">${['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(name=>`<span class="week-letter">${name}</span>`).join('')}${Array.from({length:offset},()=>'<span class="calendar-blank"></span>').join('')}
+  ${dates.map(value=>{
+    const p=dailyProgress(data,value);
+    const actual=cycleLog(data,value).period;
+    const expected=!actual && value===prediction && value>=today();
+    const label=[shortDate(value),p.logged?'check-in logged':'no check-in', actual?'period logged':expected?'estimated period start':''].filter(Boolean).join(', ');
+    return `<button type="button" class="calendar-cell ${value===selected?'chosen':''}" data-action="open-day" data-value="${value}" aria-label="${esc(label)}"><strong>${Number(value.slice(-2))}</strong>
+      <span class="calendar-marks">${p.logged?icon('check',13):hasJournal(entry(data,value))?icon('journal',13):''}${actual||expected?`<i class="cycle-marker ${expected?'expected':''}" aria-hidden="true"></i>`:''}</span></button>`;
+  }).join('')}</div>
+  ${hasCycle?`<div class="annual-legend calendar-legend"><span><i class="cycle-marker"></i> Logged period</span><span><i class="cycle-marker expected"></i> Estimated start</span></div>`:''}`;
+}
+
+function monthControls() {
+  return `<div class="pager">${round('Previous month','shift-month','left','data-value="-1"')}${round('Next month','shift-month','right','data-value="1"')}</div>`;
+}
+function monthlyLog() {
+  const dates = daysOfMonth(monthKey(selected)).map(date => ({
+    date,
+    active: activeHabits(data,date),
+    progress: dailyProgress(data,date),
+    checks: entry(data,date).habits ?? {}
+  }));
+  const trackedHabits = data.habits.filter(habit => dates.some(day => day.active.includes(habit)));
+  const logged = dates.filter(day => day.progress.logged);
+  return `<section class="card panel log-panel" id="log-monthly" tabindex="-1">${section('Monthly intention',fullMonth())}
+    ${fieldVisible('intention')?field('Intention','intention',data.intentions[monthKey(selected)],{path:'intention',textarea:true,rows:3,placeholder:'What matters this month?'}):''}
+    ${customFields('monthly',entry(data,selected))}</section>
+    <section class="card panel log-panel">${section('Habit history','Check off habits directly in the monthly grid.',button('Manage habits','manage-habits','settings'))}
+    ${trackedHabits.length?`<div class="table-scroll habit-history" tabindex="0" aria-label="Scrollable monthly habit history">
+      <table><thead><tr><th scope="col">Day</th>${trackedHabits.map(habit=>`<th scope="col">${esc(habit.name)}</th>`).join('')}</tr></thead>
+      <tbody>${dates.map(({date,active,checks})=>`<tr class="${date===selected?'selected-day':''}"><th scope="row" aria-label="${esc(shortDate(date))}">${Number(date.slice(-2))}</th>
+        ${trackedHabits.map(habit=>`<td>${active.includes(habit)?`<input class="checkbox" aria-label="${esc(habit.name+' on '+shortDate(date))}" type="checkbox" data-habit="${esc(habit.id)}" data-date="${date}" ${checks[habit.id]?'checked':''}>`:'<span aria-label="Inactive">—</span>'}</td>`).join('')}</tr>`).join('')}</tbody>
+      <tfoot><tr><th scope="row">Rate</th>${trackedHabits.map(habit=>{
+        const eligible=logged.filter(day=>day.active.includes(habit));
+        const count=eligible.filter(day=>day.checks[habit.id]).length;
+        return `<td>${eligible.length?Math.round(count/eligible.length*100)+'%':'—'}</td>`;
+      }).join('')}</tr></tfoot></table></div>`:'<p class="empty">No habits were active this month.</p>'}</section>`;
+}
+function journal() {
+  const log = entry(data,selected).journal ?? {};
+  const entries = Object.keys(data.days).filter(value=>monthKey(value)===monthKey(selected)&&(hasJournal(data.days[value]) || getLayout().fields.some(item=>item.section==='journal' && data.days[value].custom?.[item.id]))).sort().reverse();
+  return `<section class="card panel log-panel" id="log-journal" tabindex="-1">${section('Time tracker and journal','Record how you spent the day and reflect on it.')}
+    <div class="fields journal-fields"><div class="field-stack">${journalFields.slice(0,3).filter(([id])=>fieldVisible(id)).map(([id,label,hint])=>field(label,id,log[id],{path:'journal',textarea:true,hint,placeholder:'What did you do?'})).join('')}</div>
+    <div class="field-stack">${journalFields.slice(3).filter(([id])=>fieldVisible(id)).map(([id,label])=>field(label,id,log[id],{path:'journal',textarea:true,rows:id==='reflection'?5:3,placeholder:'Write here…'})).join('')}</div></div>
+    ${customFields('journal',entry(data,selected))}
+    ${entries.length?`<h3 class="section-divider">Recent journal entries</h3><div class="entries">${entries.map(value=>button(shortDate(value),'open-journal','journal','button secondary','data-value="'+value+'"')).join('')}</div>`:''}</section>`;
+}
+
+function taskCard(listKey,title,glyph,tone,otherLists=[]) {
+  const keys=[...otherLists,listKey];
+  const list=keys.flatMap(key=>(data.tasks[key] ?? []).map(item=>({item,key})));
+  const count=list.filter(({item})=>item.done).length;
+  return `<article class="card panel goal-card"><div class="goal-card-top">${iconBox(glyph,tone)}<div><h2>${title}</h2><p>${count} of ${list.length} complete</p></div></div>
+  ${progress(list.length?Math.round(count/list.length*100):0)}
+  ${list.length?`<div class="task-list">${list.map(({item,key})=>`<div class="task-row"><label><input type="checkbox" class="checkbox" data-task="${esc(item.id)}" data-list="${esc(key)}" ${item.done?'checked':''}><span>${esc(item.name)}</span></label>${round('Edit '+item.name,'edit-task','edit','data-list="'+esc(key)+'" data-value="'+esc(item.id)+'"')}</div>`).join('')}</div>`:'<p class="empty">No goals added yet.</p>'}
+  ${button('Add goal','add-task','plus','button secondary','data-list="'+esc(listKey)+'"')}</article>`;
+}
+function annualGoalCard(goal,index) {
+  const done=goal.steps.filter(item=>item.done).length;
+  const rewards = goalTab==='Rewards';
+  const rewardStatus=goal.steps.length>0 && done===goal.steps.length;
+  return `<article class="card panel goal-card">
+  <div class="goal-card-top">${iconBox(rewards?'gift':'target', ['green','peach','lavender','blue'][index%4])}<div><h2>${esc(goal.name)}</h2><p>${esc(goal.category)} · ${esc(goal.type)}</p></div>${round('Edit '+goal.name,'edit-goal','edit','data-value="'+esc(goal.id)+'"')}</div>
+  ${goal.description?`<p class="goal-description">${esc(goal.description)}</p>`:''}${progress(goal.steps.length?Math.round(done/goal.steps.length*100):0)}
+  <p class="goal-meta">${done} of ${goal.steps.length} steps complete</p>
+  ${goal.steps.length?`<div class="task-list">${goal.steps.map(step=>`<div class="task-row"><label><input class="checkbox" type="checkbox" data-step="${esc(step.id)}" data-goal="${esc(goal.id)}" ${step.done?'checked':''}><span>${esc(step.name)}${step.due?`<small>${esc(shortDate(step.due))}</small>`:''}</span></label>${round('Edit '+step.name,'edit-step','edit','data-goal="'+esc(goal.id)+'" data-value="'+esc(step.id)+'"')}</div>`).join('')}</div>`:'<p class="empty">Add the steps you’ll take toward this goal.</p>'}
+  ${goal.reward?`<div class="reward-note">${icon('gift',18)}<div><strong>${rewardStatus?'Reward earned':'Planned reward'}</strong><p>${esc(goal.reward)}</p></div></div>`:''}
+  ${button('Add step','add-step','plus','button secondary','data-goal="'+esc(goal.id)+'"')}</article>`;
+}
+function goals() {
+  const year=yearKey(selected);
+  const days=weekOf(selected);
+  const annualGoals=data.goals.filter(goal=>goal.year===year);
+  let period=shortDate(days[0])+' – '+shortDate(days[6]);
+  let cards=taskCard('week:'+days[0],'This week','calendar','green');
+  let actions=`<div class="pager">${round('Previous week','shift-week','left','data-value="-7"')}${round('Next week','shift-week','right','data-value="7"')}</div>`;
+  if (goalTab==='Monthly') {
+    period=fullMonth();
+    const listKey='month:'+monthKey(selected);
+    const previousLists=Object.keys(data.tasks).filter(key=>key.startsWith(listKey+':'));
+    cards=taskCard(listKey,'Monthly goals','target','green',previousLists);
+    actions=monthControls();
+  }
+  if (goalTab==='Quarterly') {
+    period=year;
+    cards=['Jan – Mar','Apr – Jun','Jul – Sep','Oct – Dec'].map((range,index)=>taskCard('quarter:'+year+':'+index,'Q'+(index+1)+' · '+range,'target',['green','peach','lavender','blue'][index])).join('');
+    actions=yearControls();
+  }
+  if (['Yearly','Rewards'].includes(goalTab)) {
+    period=year;
+    cards=annualGoals.map(annualGoalCard).join('') || `<section class="card panel goal-empty">${iconBox(goalTab==='Rewards'?'gift':'target','green')}<h2>${goalTab==='Rewards'?'Plan a reward':'Set a goal for '+year}</h2><p>Add a goal, break it into dated steps, and decide how you’ll celebrate it.</p>${button('New yearly goal','add-goal','plus','button primary')}</section>`;
+    actions=`<div class="intro-actions">${yearControls()}${annualGoals.length?button('New yearly goal','add-goal','plus','button primary'):''}</div>`;
+  }
+  return `${pageIntro('Goals & rewards',period,actions)}${tabstrip(['Weekly','Monthly','Quarterly','Yearly','Rewards'],goalTab,'goal-tab','Goal periods')}<div class="goal-grid ${goalTab==='Monthly'?'monthly-goals':''}">${cards}</div>`;
+}
+function yearControls() {
+  return `<div class="pager">${round('Previous year','shift-year','left','data-value="-1"')}${round('Next year','shift-year','right','data-value="1"')}</div>`;
+}
+function annual() {
+  const year=yearKey(selected);
+  const dateGroups=months.map((_,index)=>daysOfMonth(year+'-'+String(index+1).padStart(2,'0')));
+  const totals=periodProgress(data,dateGroups.flat());
+  const trackedMetrics=wellness.filter(([field])=>dateGroups.some(dates=>average(data,dates,field)!==null));
+  const metrics=trackedMetrics.length?trackedMetrics:wellness.filter(([field])=>['sleep','water','bowel','energy','mood','focus'].includes(field));
+  return `<div class="stat-grid yearly-stats">${stat('Habit completion',totals.percent+'%','Across days with a habit check-in','target','green')}
+    ${stat('Logged days',totals.days,'Across all months','calendar','peach')}
+    ${stat('Habits completed',totals.done,'Total checkmarks this year','circle','lavender')}</div>
+    <section class="card panel annual-card">${section('Habit completion by month','Choose a month to see its tracker.')}
+    <div class="annual-bars">${dateGroups.map((dates,index)=>{
+      const p=periodProgress(data,dates);
+      return `<button type="button" class="year-bar" data-action="open-month" data-value="${dates[0]}" aria-label="${months[index]}, ${p.days?p.percent+'% complete':'no check-ins'}"><strong>${p.days?p.percent+'%':'—'}</strong><span class="year-stack ${p.days?'logged':''}" style="--value:${p.percent}%;"><i></i></span><span>${months[index].slice(0,3)}</span></button>`;
+    }).join('')}</div><div class="annual-legend"><span><i class="legend logged"></i> Completed</span><span><i class="legend partial"></i> Incomplete</span><span><i class="legend"></i> No check-ins</span></div></section>
+    <section class="card panel tracker-panel">${section('Average wellness metrics','Averages use only the days with a value for that metric.')}
+    <div class="table-scroll" tabindex="0" aria-label="Scrollable annual wellness metrics"><table><thead><tr><th scope="col">Metric</th>${months.map(month=>`<th scope="col">${month.slice(0,3)}</th>`).join('')}</tr></thead><tbody>${metrics.map(([id,label,,,,unit])=>`<tr><th scope="row">${label}</th>${dateGroups.map(dates=>{const value=average(data,dates,id); return `<td>${value===null?'—':value+(unit?' '+unit:'')}</td>`;}).join('')}</tr>`).join('')}</tbody></table></div></section>`;
+}
+function insights() {
+  let dates=weekOf(selected);
+  let period=shortDate(dates[0])+' – '+shortDate(dates[6]);
+  let actions=`<div class="pager">${round('Previous week','shift-week','left','data-value="-7"')}${round('Next week','shift-week','right','data-value="7"')}</div>`;
+  if (insightsTab==='Monthly') {
+    dates=daysOfMonth(monthKey(selected));
+    period=fullMonth();
+    actions=monthControls();
+  }
+  if (insightsTab==='Yearly') {
+    period=yearKey(selected);
+    actions=yearControls();
+  }
+  const progress=periodProgress(data,dates);
+  const sleep=average(data,dates,'sleep');
+  const water=average(data,dates,'water');
+  const metrics=wellness.filter(([id])=>average(data,dates,id)!==null);
+  const mealStats=['breakfast','lunch','dinner'].map(meal=>[meal[0].toUpperCase()+meal.slice(1)+'s skipped',dates.filter(value=>entry(data,value).observations?.[meal+'Skipped']).length]);
+  mealStats.push(['Days with drinks or snacks',drinksOrSnacksDays(dates)]);
+  return `${pageIntro('Insights',period,actions)}${tabstrip(['Weekly','Monthly','Yearly'],insightsTab,'insights-tab','Insight periods')}
+    ${insightsTab==='Monthly'?`<section class="card panel">${section('Calendar','Choose a date to open its daily log.')}${calendar()}</section>`:''}
+    ${insightsTab==='Yearly'?annual():`
+      <div class="stat-grid">
+        ${stat('Habit completion',progress.percent+'%',progress.done+' habits completed','target','green')}
+        ${stat('Check-ins',progress.days,'Days with a habit check-in','calendar','peach')}
+        ${stat('Average sleep',sleep===null?'—':sleep+' h','From logged days','moon','lavender')}
+        ${stat('Water goal',water===null?'—':water+'%','Average reached','drop','blue')}
+      </div>
+      <section class="card panel chart-card">${section('Habit progress','Completion by day. Tap a bar to open that log.')}${chart(dates)}
+      <div class="chart-footer"><span><i class="legend logged"></i> Completion</span><span><i class="legend"></i> No check-in</span></div></section>
+      <div class="dashboard-grid insights-detail">
+        <section class="card panel">${section('Wellness averages','Averages use days with a value.')}
+        ${metrics.length?`<dl class="metric-pairs">${metrics.map(([id,label,,,,unit])=>`<div><dt>${label}</dt><dd>${average(data,dates,id)}${unit?' '+unit:''}</dd></div>`).join('')}</dl>`:'<p class="empty">Log wellness entries to see your averages.</p>'}</section>
+        <section class="card panel">${section('Meals','Skipped meals and days with drinks or snacks.')}<dl class="metric-pairs">${mealStats.map(([label,count])=>`<div><dt>${label}</dt><dd ${label==='Days with drinks or snacks'?'data-drinks-count':''}>${count}</dd></div>`).join('')}</dl></section>
+      </div>`}`;
+}
+
+function render() {
+  renderShell();
+  const previousGrid = content.querySelector('.table-scroll');
+  const left = previousGrid?.scrollLeft ?? 0;
+  const top = previousGrid?.scrollTop ?? 0;
+  content.innerHTML = ({checkin,goals,insights})[page]();
+  content.querySelector('.table-scroll')?.scrollTo({left,top});
+}
+
+
+function openDialog(title,body,formId) {
+  dialog.innerHTML = `<div class="dialog-title"><h2>${esc(title)}</h2>${round('Close','close-dialog','close')}</div>${formId?`<form class="modal-form" id="${formId}">${body}</form>`:body}`;
+  if (!dialog.open) dialog.showModal();
+}
+function modalActions(extra='') {
+  return `<div class="modal-actions">${extra}<div class="modal-right">${button('Cancel','close-dialog')}<button class="button primary" type="submit">Save</button></div></div>`;
+}
+function selectField(label,name,options,value) {
+  return `<label class="field"><span>${label}</span><select name="${name}">${options.map(option=>`<option ${value===option?'selected':''}>${esc(option)}</option>`).join('')}</select></label>`;
+}
+function manageHabits() {
+  openDialog('Manage habits',`<p class="modal-note">Rename your habits or archive them from ${esc(shortDate(selected))} onward.</p>
+    <div class="task-list manage-list">${data.habits.map(habit=>`<div class="task-row"><div class="manage-name"><strong>${esc(habit.name)}</strong><small>${esc(habit.group || 'Personal')}${habit.until?' · Archived':''}</small></div>${round('Edit '+habit.name,'edit-habit','edit','data-value="'+esc(habit.id)+'"')}</div>`).join('')}</div>
+    <div class="modal-actions">${button('Add habit','add-habit','plus','button primary')}</div>`);
+}
+function editHabit(id) {
+  const habit=data.habits.find(item=>item.id===id);
+  const change = habit ? button(habit.until?'Restore habit':'Archive habit','archive-habit','','button text-button','data-value="'+esc(id)+'"') : '';
+  openDialog(habit?'Edit habit':'Add a habit',`<input type="hidden" name="id" value="${esc(id)}">${field('Habit name','name',habit?.name,{required:true,placeholder:'e.g., Take an evening walk'})}
+    ${field('Category','group',habit?.group,{placeholder:'e.g., Wellness'})}${modalActions(change)}`,'habit-form');
+}
+function editTask(listKey,id) {
+  const item=data.tasks[listKey]?.find(task=>task.id===id);
+  openDialog(item?'Edit goal':'Add a goal',`<input type="hidden" name="list" value="${esc(listKey)}"><input type="hidden" name="id" value="${esc(id)}">${field('Goal','name',item?.name,{required:true,placeholder:'Write a goal you can check off.'})}
+    ${modalActions(item?button('Delete','delete-task','','button danger text-button','data-list="'+esc(listKey)+'" data-value="'+esc(id)+'"'):'')}`,'task-form');
+}
+function editAnnualGoal(id) {
+  const goal=data.goals.find(item=>item.id===id);
+  openDialog(goal?'Edit yearly goal':'New yearly goal',`<input type="hidden" name="id" value="${esc(id)}">
+    ${field('Goal name','name',goal?.name,{required:true,placeholder:'What do you want to accomplish?'})}
+    <div class="fields">${selectField('Category','category',yearlyCategories,goal?.category)}${selectField('Goal type','type',['Short-term goal','Long-term goal'],goal?.type)}</div>
+    ${field('Goal details','description',goal?.description,{textarea:true,placeholder:'Why does it matter?'})}
+    ${field('Reward','reward',goal?.reward,{placeholder:'How will you celebrate?'})}
+    ${modalActions(goal?button('Delete','delete-goal','','button danger text-button','data-value="'+esc(id)+'"'):'')}`,'goal-form');
+}
+function editStep(goalId,id) {
+  const goal=data.goals.find(item=>item.id===goalId);
+  const step=goal?.steps.find(item=>item.id===id);
+  if (!goal) return;
+  openDialog(step?'Edit step':'Add a step',`<input type="hidden" name="goal" value="${esc(goalId)}"><input type="hidden" name="id" value="${esc(id)}">
+    ${field('Step','name',step?.name,{required:true,placeholder:'What’s the next action?'})}${field('Due date','due',step?.due,{type:'date'})}
+    ${modalActions(step?button('Delete','delete-step','','button danger text-button','data-goal="'+esc(goalId)+'" data-value="'+esc(id)+'"'):'')}`,'step-form');
+}
+function settings() {
+  openDialog('Settings & backup',`<p class="modal-note">${storageError?'Storage needs attention. Export a backup to keep this session’s entries.':'Your entries are stored in this browser. Use a backup to copy them to another device or restore them later.'}</p>
+    <div class="setting-actions">${button('Customize Daily log','customize-log','settings')}${button('Export backup','backup','download')}<label class="button secondary upload-button">${icon('plus',17)}<span>Restore backup</span><input id="restore-file" type="file" accept=".json,application/json"></label></div>`);
+}
+function downloadBackup() {
+  const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
+  const link=document.createElement('a');
+  link.href=url;
+  link.download='life-tracker-backup-'+today()+'.json';
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1500);
+  toast('Backup exported.');
+}
+let pendingRestore;
+async function prepareRestore(file) {
+  if (!file) return;
+  try {
+    if (file.size>30_000_000) throw new Error('File is too large.');
+    const parsed=JSON.parse(await file.text());
+    if (!validState(parsed)) throw new Error('Unrecognized backup.');
+    pendingRestore=parsed;
+    openDialog('Restore backup',`<p class="modal-note">Replace the tracker entries and goals in this browser with the contents of this backup?</p><div class="modal-actions"><div class="modal-right">${button('Cancel','settings')}${button('Replace local data','confirm-restore','','button primary')}</div></div>`);
+  } catch {toast('Choose a valid Life Tracker backup file.');}
+}
+let pendingDelete;
+function confirmDelete(action,element) {
+  pendingDelete=[action, {...element.dataset}];
+  openDialog('Delete this item?',`<p class="modal-note">This item and any steps it contains will be removed from the tracker.</p><div class="modal-actions"><div class="modal-right">${button('Cancel','close-dialog')}${button('Delete','confirm-delete','','button primary danger-fill')}</div></div>`);
+}
+document.addEventListener('click', event=>{
+  const element=event.target.closest('[data-action]');
+  if (!element) return;
+  if (element.tagName==='A') {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+  }
+  const {action,value,list,goal,rating}=element.dataset;
+  switch(action) {
+    case 'go': go(value); break;
+    case 'open-day': go('checkin',value); break;
+    case 'open-journal': go('checkin',value,'log-journal'); break;
+    case 'cycle-date': go('checkin',value,'log-cycle'); break;
+    case 'log-date': selected=value; render(); break;
+    case 'jump': jumpTo(value); break;
+    case 'cycle-settings': cycleSettings(); break;
+    case 'past-cycle': pastCycle(); break;
+    case 'emoji-rate': setRating(rating,Number(value)); break;
+    case 'clear-rating': setRating(rating,null); break;
+    case 'open-month': insightsTab='Monthly'; go('insights',value); break;
+    case 'today': selected=today(); render(); break;
+    case 'shift-day': case 'shift-week': selected=shift(selected,Number(value)); render(); break;
+    case 'shift-month': selected=changeMonthDate(Number(value)); render(); break;
+    case 'shift-year': selected=changeMonthDate(Number(value)*12); render(); break;
+    case 'insights-tab': insightsTab=value; render(); break;
+    case 'goal-tab': goalTab=value; render(); break;
+    case 'save-check-in':
+      ensureDay().checkedIn=true;
+      if (save()) toast('Check-in saved.');
+      render(); break;
+    case 'settings': settings(); break;
+    case 'customize-log': customizeLog(); break;
+    case 'edit-log-section': editLogSection(value); break;
+    case 'new-log-section': editSectionName(value); break;
+    case 'edit-log-field': editLogField(element.dataset.section,value); break;
+    case 'toggle-log-section': toggleLayoutItem('hiddenSections',value); editLogSection(value); break;
+    case 'toggle-log-field': toggleLayoutItem('hiddenFields',value); editLogSection(element.dataset.section); break;
+    case 'import-fitness-meals': importFitnessMeals(); break;
+    case 'backup': downloadBackup(); break;
+    case 'close-dialog': dialog.close(); break;
+    case 'manage-habits': manageHabits(); break;
+    case 'add-habit': case 'edit-habit': editHabit(value); break;
+    case 'archive-habit': {
+      const habit=data.habits.find(item=>item.id===value);
+      if (!habit) break;
+      if (habit.until) delete habit.until;
+      else habit.until=selected;
+      save(); render(); manageHabits(); break;
+    }
+    case 'add-task': case 'edit-task': editTask(list,value); break;
+    case 'add-goal': case 'edit-goal': editAnnualGoal(value); break;
+    case 'add-step': case 'edit-step': editStep(goal,value); break;
+    case 'delete-task': case 'delete-goal': case 'delete-step': confirmDelete(action,element); break;
+    case 'confirm-delete': {
+      const [kind, item]=pendingDelete;
+      if (kind==='delete-task') data.tasks[item.list]=data.tasks[item.list].filter(task=>task.id!==item.value);
+      if (kind==='delete-goal') data.goals=data.goals.filter(goal=>goal.id!==item.value);
+      if (kind==='delete-step') {
+        const parent=data.goals.find(goal=>goal.id===item.goal);
+        if (parent) parent.steps=parent.steps.filter(step=>step.id!==item.value);
+      }
+      if (save()) toast('Deleted.');
+      dialog.close(); render(); break;
+    }
+    case 'confirm-restore': {
+      if (!pendingRestore) break;
+      data=pendingRestore;
+      pendingRestore=null;
+      if (save()) toast('Backup restored.');
+      dialog.close(); render(); break;
+    }
+  }
+});
+document.addEventListener('input', event=>{
+  const control=event.target;
+  const group=control.dataset.group;
+  if (control.type==='range' && control.dataset.rating) {
+    setRating(control.dataset.rating,control.valueAsNumber);
+    return;
+  }
+  if (!group || control.type==='checkbox') return;
+  if (group==='intention') {
+    if (control.value.trim()) data.intentions[monthKey(selected)]=control.value;
+    else delete data.intentions[monthKey(selected)];
+    const intention=content.querySelector('#hero-intention');
+    intention.textContent=data.intentions[monthKey(selected)] ?? '';
+    intention.hidden=!intention.textContent;
+  } else {
+    const log = ensureDay();
+    const values=log[group] ??= {};
+    if (group==='nutrition' && control.name==='drinks') delete values.snacks;
+    if (!control.value.trim() && control.validity.valid) delete values[control.name];
+    else if (control.checkValidity()) {
+      values[control.name]=control.type==='number'?control.valueAsNumber:control.value;
+      if (group==='nutrition' && ['breakfast','lunch','dinner'].includes(control.name) && log.observations?.[control.name+'Skipped']) {
+        delete log.observations[control.name+'Skipped'];
+        const skipped=content.querySelector('[name="'+control.name+'Skipped"]');
+        if (skipped) skipped.checked=false;
+      }
+    } else return;
+  }
+  save();
+});
+document.addEventListener('change', event=>{
+  const control=event.target;
+  if (control.id==='selected-date' && control.value && control.validity.valid) {
+    selected=control.value; render(); return;
+  }
+  if (control.id==='restore-file') {
+    prepareRestore(control.files[0]); return;
+  }
+  if (control.hasAttribute('data-cycle-field')) {
+    updateCycleField(control); return;
+  }
+  const {habit,date,group,task,list,step,goal}=control.dataset;
+  if (habit) {
+    const targetDate=date||selected;
+    const log=data.days[targetDate] ??= {};
+    const checks=log.habits ??= {};
+    if (control.checked) checks[habit]=true;
+    else delete checks[habit];
+  } else if (group==='observations') {
+    const log=ensureDay();
+    const observations=log.observations ??= {};
+    if (control.checked) observations[control.name]=true;
+    else delete observations[control.name];
+    if (control.checked && control.name.endsWith('Skipped')) {
+      const meal=control.name.replace('Skipped','');
+      if (log.nutrition) delete log.nutrition[meal];
+      const mealControl=content.querySelector('[name="'+meal+'"]');
+      if (mealControl) mealControl.value='';
+    }
+    save(); return;
+  } else if (task) {
+    const item=data.tasks[list]?.find(item=>item.id===task);
+    if (item) item.done=control.checked;
+  } else if (step) {
+    const item=data.goals.find(item=>item.id===goal)?.steps.find(item=>item.id===step);
+    if (item) item.done=control.checked;
+  } else return;
+  save();
+  const locator=habit
+    ? '[data-habit="'+CSS.escape(habit)+'"]'+(date?'[data-date="'+date+'"]':'')
+    : task?'[data-task="'+CSS.escape(task)+'"]':'[data-step="'+CSS.escape(step)+'"]';
+  render();
+  content.querySelector(locator)?.focus({preventScroll:true});
+});
+document.addEventListener('submit', event=>{
+  if (!dialog.contains(event.target)) return;
+  event.preventDefault();
+  const form=event.target;
+  const fields=Object.fromEntries(new FormData(form));
+  const {id,list,goal}=fields;
+  const formId=form.getAttribute('id');
+  if (formId==='cycle-form') {
+    const settings=data.cycleSettings ??= {};
+    if (fields.length) settings.typicalLength=Number(fields.length);
+    else delete settings.typicalLength;
+    if (save()) toast('Cycle settings saved.');
+    dialog.close();
+    refreshCycle();
+    return;
+  }
+  if (formId==='past-cycle-form') {
+    const date=fields.startDate;
+    if (!date || date>today()) return;
+    const day=data.days[date] ??= {};
+    const cycle=day.cycle ??= {};
+    if (!cycleLog(data,date).period) cycle.flow='bleeding';
+    cycle.start=true;
+    if (save()) toast('Period start logged.');
+    dialog.close();
+    go('checkin',date,'log-cycle');
+    return;
+  }
+  const name=(fields.name ?? '').trim();
+  if (!name) {
+    toast('Enter a name before saving.');
+    return;
+  }
+  switch(formId) {
+    case 'log-section-form': {
+      const layout=writableLayout();
+      const section=layout.sections.find(item=>item.id===id);
+      const sectionId=section?.id ?? 'custom-'+uid();
+      if (section) section.name=name.slice(0,80);
+      else layout.sections.push({id:sectionId,name:name.slice(0,80)});
+      save(); render(); editLogSection(sectionId); return;
+    }
+    case 'log-field-form': {
+      const items=writableLayout().fields;
+      const item=items.find(field=>field.id===id);
+      const kind=['write','scale5','scale10'].includes(fields.kind)?fields.kind:'write';
+      const values={name:name.slice(0,80),habit:fields.habit || ''};
+      if (item) Object.assign(item,values);
+      else items.push({id:'custom-'+uid(),section:fields.section,kind,...values});
+      save(); render(); editLogSection(fields.section); return;
+    }
+    case 'habit-form': {
+      const habit=data.habits.find(item=>item.id===id);
+      const group=fields.group.trim();
+      if (habit) Object.assign(habit,{name,group});
+      else data.habits.push({id:uid(),name,group,icon:'circle',from:selected});
+      save(); render(); manageHabits(); return;
+    }
+    case 'task-form': {
+      const items=data.tasks[list] ??= [];
+      const item=items.find(item=>item.id===id);
+      if (item) item.name=name;
+      else items.push({id:uid(),name,done:false});
+      break;
+    }
+    case 'goal-form': {
+      const values={name,category:fields.category,type:fields.type,description:fields.description.trim(),reward:fields.reward.trim()};
+      const item=data.goals.find(item=>item.id===id);
+      if (item) Object.assign(item,values);
+      else data.goals.push({id:uid(),year:yearKey(selected),steps:[],...values});
+      break;
+    }
+    case 'step-form': {
+      const parent=data.goals.find(item=>item.id===goal);
+      if (!parent) return;
+      const due=fields.due;
+      const item=parent.steps.find(item=>item.id===id);
+      if (item) Object.assign(item,{name,due});
+      else parent.steps.push({id:uid(),name,due,done:false});
+      break;
+    }
+    default: return;
+  }
+  if (save()) toast('Saved.');
+  dialog.close();
+  render();
+});
+window.addEventListener('storage', event=>{
+  if (event.key!==storageKey || !event.newValue) return;
+  try {
+    const parsed=JSON.parse(event.newValue);
+    if (validState(parsed)) {
+      data=parsed;
+      if (!content.contains(document.activeElement) || !document.activeElement.matches('input:not([type="checkbox"]),textarea')) render();
+    }
+  } catch { storageError=true; }
+});
+render();
+requestFitnessSync();
+
+
+if (location.hash==='#journal') requestAnimationFrame(()=>jumpTo('log-journal'));

@@ -272,7 +272,10 @@ function customFields(sectionId,day,habitId='') {
     : ratingCard(item.id,item.name,day.custom?.[item.id],item.kind==='scale5'?5:10,'custom')).join('')}</div>`;
 }
 const bannerImage = value => typeof value==='string' && value.length<=800000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(value) ? value : '';
+// Compact workspace presentation does not change the saved standalone banner.
+const workspaceEmbed=(()=>{try{return window.parent!==window && (new URLSearchParams(location.search).get('embed')==='workspace'||(window.parent.location.origin===location.origin&&window.parent.location.pathname.startsWith('/workspace')));}catch{return window.parent!==window&&new URLSearchParams(location.search).get('embed')==='workspace';}})();
 function bannerTitle() {
+  if(workspaceEmbed)return 'Log';
   return typeof data.logBanner?.title==='string' ? data.logBanner.title.trim().slice(0,100) || 'Daily log' : 'Daily log';
 }
 function bannerSettings(value={}) {
@@ -484,7 +487,7 @@ function checkin() {
     meals:()=>mealPanel(day),
     cycle:()=>`<section class="card panel log-panel cycle-panel" id="log-cycle" tabindex="-1"><div data-cycle-panel>${cyclePanel()}</div>${customFields('cycle',day)}</section>`,
   };
-  const image=bannerImage(data.logBanner?.image);
+  const image=workspaceEmbed?'':bannerImage(data.logBanner?.image);
   return `<section class="hero log-hero ${image?'has-banner-image':''}" aria-label="${esc(bannerTitle())}">
     ${image?`<div class="banner-picture" aria-hidden="true"></div><div class="banner-shade" aria-hidden="true"></div>`:'' }
     <div class="hero-art" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><span class="art-dot"></span><span class="art-spark">${icon('spark',31)}</span></div>

@@ -29,7 +29,7 @@ public class MainActivity extends Activity {
   }
   JSONObject snap=LifeTracker.cached(this);JSONArray rows=snap.optJSONArray("rows");
   text("Daily goals",21);text(snap.optString("date",LifeTracker.today())+" · "+snap.optInt("done")+" complete",13);
-  if(rows!=null)for(int i=0;i<rows.length();i++){JSONObject row=rows.optJSONObject(i);if(row==null)continue;CheckBox box=new CheckBox(this);box.setText(row.optString("name"));box.setChecked(row.optBoolean("done"));root.addView(box);box.setOnCheckedChangeListener((b,checked)->{if(busy)return;run("Saving goal…",()->LifeTracker.toggle(this,row.optString("key"),row.optString("id"),snap.optString("date"),checked),null);});}
+  if(rows!=null)for(int i=0;i<rows.length();i++){JSONObject row=rows.optJSONObject(i);if(row==null)continue;CheckBox box=new CheckBox(this);box.setText(row.optString("name"));box.setChecked(row.optBoolean("done"));box.setEnabled(!(row.optBoolean("linked")&&row.optBoolean("finalDone")));root.addView(box);box.setOnCheckedChangeListener((b,checked)->{if(busy)return;run("Saving goal…",()->LifeTracker.toggle(this,row.optString("key"),row.optString("id"),snap.optString("date"),checked),null);});}
   button("Add goal",this::addGoal);renderNotes(snap);button("Refresh",this::refresh);
   button("Add widget to Home screen",()->{AppWidgetManager m=AppWidgetManager.getInstance(this);if(m.isRequestPinAppWidgetSupported())m.requestPinAppWidget(new ComponentName(this,GoalWidget.class),null,null);else Toast.makeText(this,"Long-press your Home screen and choose Widgets → Widget Bridge.",Toast.LENGTH_LONG).show();});
   button("Open Life Tracker website",()->open(LifeTracker.SITE));

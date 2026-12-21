@@ -34,7 +34,7 @@ public class WidgetContentService extends RemoteViewsService {
     if(count==0)rows.add(new Row(1,"No goals yet."));
     for(int i=0;i<count;i++){
      JSONObject goal=goals.optJSONObject(i);if(goal==null)continue;boolean checked=goal.optBoolean("done");
-     rows.add(new Row(2,(checked?"☑  ":"☐  ")+goal.optString("name"),goal.optString("key"),goal.optString("id"),date,checked));
+     rows.add(new Row(goal.optBoolean("linked")&&goal.optBoolean("finalDone")?1:2,(checked?"☑  ":"☐  ")+goal.optString("name"),goal.optString("key"),goal.optString("id"),date,checked));
     }
     rows.add(new Row(3,"Ongoing notes"));
     String notes=snap.optString("notes","");

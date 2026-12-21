@@ -494,7 +494,8 @@ function dayPicker() {
 function checkin() {
   const day=entry(data,selected);
   const status=dailyProgress(data,selected);
-  const sections=logSections().filter(([id])=>id!=='journal'&&sectionVisible(id));
+  const visibleSections=logSections().filter(([id])=>id!=='journal'&&sectionVisible(id));
+  const sections=[...visibleSections.filter(([id])=>id!=='monthly'),...visibleSections.filter(([id])=>id==='monthly')];
   const builtIn = {
     habits:()=>`<section class="card panel log-panel" id="log-habits" tabindex="-1">${section('Habits',status.done+' of '+status.total+' complete',button('Manage habits','manage-habits','settings'))}
       ${progress(status.percent)}${habitRows()}${customFields('habits',day)}

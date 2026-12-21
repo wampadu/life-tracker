@@ -15,7 +15,11 @@ final class LifeTracker {
  static String today(){return LocalDate.now(ZoneId.of("America/Toronto")).toString();}
  static boolean validToken(String t){return t!=null&&t.matches("[A-Za-z0-9_-]{43}");}
  static final class HttpError extends IOException {final int status;HttpError(int s,String detail){super(detail.isEmpty()?"HTTP "+s:detail);status=s;}}
- private static JSONObject request(Context c,String path,String method,String token,JSONObject body)throws Exception{return WebOriginTransport.request(c,path,method,token,body);}
+ private static JSONObject request(Context c,String path,String method,String token,JSONObject body)throws Exception{
+  // First-party native client of the existing Workspace API. Authentication remains the device session.
+  // Avoid background WebView execution, which can be suspended or throttled by Android.
+  return NativeTransport.request(path,method,token,body);
+ }
  static String token(Context c){return Vault.get(c,"session");}
  static String generation(Context c){return Vault.get(c,"generation");}
  static boolean linked(Context c){return validToken(token(c));}
@@ -97,5 +101,5 @@ final class LifeTracker {
   if(value.length()>12000)throw new IOException("Notes can contain up to 12,000 characters");
   mutate(c,state->{String current=notes(state);if(!current.equals(original)&&!current.equals(value))throw new IOException("Notes changed elsewhere. Refresh and merge your edits.");state.put("ongoingNotes",value);});
  }
- static String error(Exception e){if(e instanceof HttpError){int n=((HttpError)e).status;if(n==403)return "Connection blocked by server · retry";if(n==401)return e.getMessage().contains("pairing code")?"Code expired or already used · generate a new code":"Session expired · relink";if(n==400||n==404||n==410)return "Invalid code or connection unavailable";}if(e instanceof java.net.SocketTimeoutException||e instanceof java.net.UnknownHostException)return "Offline · tap refresh";String m=e.getMessage();return m==null?"Sync failed · retry":m.length()>120?"Sync failed · retry":m;}
+ static String error(Exception e){if(e instanceof HttpError){int n=((HttpError)e).status;if(n==403)return "Connection blocked by server · retry";if(n==401)return e.getMessage().contains("pairing code")?"Code expired or already used · generate a new code":"Session expired · relink";if(n==400||n==404||n==410)return "Invalid code or connection unavailable";}if(e instanceof java.net.SocketTimeoutException)return "Connection timed out · tap refresh";if(e instanceof java.net.UnknownHostException||e instanceof java.net.ConnectException)return "Offline · tap refresh";String m=e.getMessage();return m==null?"Sync failed · retry":m.length()>120?"Sync failed · retry":m;}
 }

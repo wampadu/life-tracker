@@ -21,6 +21,7 @@ public class MainActivity extends Activity {
  private void show(){
   notesInput=null;scroll=new ScrollView(this);root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(22),dp(28),dp(22),dp(28));scroll.setOnApplyWindowInsetsListener((v,insets)->{if(Build.VERSION.SDK_INT>=30){android.graphics.Insets bars=insets.getInsets(android.view.WindowInsets.Type.systemBars());root.setPadding(dp(22)+bars.left,dp(18)+bars.top,dp(22)+bars.right,dp(18)+bars.bottom);}return insets;});root.setBackgroundColor(Color.parseColor("#FFFFFF"));scroll.setFillViewport(true);scroll.addView(root);setContentView(scroll);
   text("Widget Bridge",28);text("Life Tracker · Daily goals + ongoing notes",16);status=text(Vault.status(this),13);
+  appearance();
   if(!LifeTracker.linked(this)){
    text("1. Open PowerNet on a device already connected.\n2. Select Link device and generate a one-time code.\n3. Paste that code below. The code expires after five minutes.",15);
    EditText code=new EditText(this);code.setHint("One-time pairing code");code.setSingleLine(true);code.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);root.addView(code);
@@ -35,6 +36,17 @@ public class MainActivity extends Activity {
   button("Open Life Tracker website",()->open(LifeTracker.SITE));
   button("Relink this app",()->new AlertDialog.Builder(this).setMessage("Reconnect this widget using a new PowerNet pairing code? Your website data stays unchanged.").setPositiveButton("Relink",(d,w)->run("Disconnecting…",()->LifeTracker.unlink(this),null)).setNegativeButton("Cancel",null).show());
   button("Disconnect this app",()->new AlertDialog.Builder(this).setMessage("Remove the connection and cached widget data from this app?").setPositiveButton("Disconnect",(d,w)->run("Disconnecting…",()->LifeTracker.unlink(this),null)).setNegativeButton("Cancel",null).show());
+ }
+ private void appearance(){
+  TextView label=text("Widget font size · "+WidgetAppearance.font(this)+" sp",16);
+  SeekBar size=new SeekBar(this);size.setMax(WidgetAppearance.MAX-WidgetAppearance.MIN);size.setProgress(WidgetAppearance.font(this)-WidgetAppearance.MIN);size.setContentDescription("Widget font size");root.addView(size);
+  TextView preview=text("☐  Daily goal · Ongoing notes",WidgetAppearance.font(this));
+  size.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+   public void onProgressChanged(SeekBar bar,int progress,boolean user){int sp=WidgetAppearance.MIN+progress;label.setText("Widget font size · "+sp+" sp");preview.setTextSize(sp);if(user){WidgetAppearance.font(MainActivity.this,sp);}}
+   public void onStartTrackingTouch(SeekBar bar){}
+   public void onStopTrackingTouch(SeekBar bar){GoalWidget.renderAll(MainActivity.this);}
+  });
+  button("Reset widget font size",()->{WidgetAppearance.font(this,WidgetAppearance.DEFAULT);size.setProgress(WidgetAppearance.DEFAULT-WidgetAppearance.MIN);GoalWidget.renderAll(this);});
  }
  private void open(String url){startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)));}
  interface Task{void run()throws Exception;}

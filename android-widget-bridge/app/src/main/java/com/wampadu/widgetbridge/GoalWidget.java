@@ -20,7 +20,7 @@ public class GoalWidget extends AppWidgetProvider {
  static void renderAll(Context c){AppWidgetManager m=AppWidgetManager.getInstance(c);for(int id:m.getAppWidgetIds(new ComponentName(c,GoalWidget.class)))render(c,m,id);}
  static void render(Context c,AppWidgetManager m,int widgetId){
   RemoteViews v=new RemoteViews(c.getPackageName(),R.layout.goal_widget);boolean linked=LifeTracker.linked(c);
-  v.setOnClickPendingIntent(R.id.empty,open(c,"main"));
+  v.setTextViewTextSize(R.id.empty,android.util.TypedValue.COMPLEX_UNIT_SP,WidgetAppearance.font(c));v.setOnClickPendingIntent(R.id.empty,open(c,"main"));
   Intent adapter=new Intent(c,WidgetContentService.class).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,widgetId).setData(Uri.parse("bridge://list/"+widgetId));
   v.setRemoteAdapter(R.id.content_list,adapter);v.setEmptyView(R.id.content_list,R.id.empty);
   Intent template=new Intent(c,WidgetTapActivity.class).setAction(ACTION).setData(Uri.parse("bridge://collection/"+widgetId));

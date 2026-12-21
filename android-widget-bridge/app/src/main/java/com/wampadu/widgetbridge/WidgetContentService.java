@@ -58,9 +58,10 @@ public class WidgetContentService extends RemoteViewsService {
   @Override public int getCount(){return rows.size();}
   @Override public RemoteViews getViewAt(int position){
    if(position<0||position>=rows.size())return null;
-   Row row=rows.get(position);
+   Row row=rows.get(position);int sp=WidgetAppearance.font(context);
    if(row.kind==5){
     RemoteViews bar=new RemoteViews(context.getPackageName(),R.layout.widget_toolbar);
+    bar.setTextViewTextSize(R.id.title,android.util.TypedValue.COMPLEX_UNIT_SP,sp+2);
     bar.setOnClickFillInIntent(R.id.title,new Intent().putExtra("mode","main"));
     bar.setOnClickFillInIntent(R.id.add,new Intent().putExtra("mode","add"));
     bar.setOnClickFillInIntent(R.id.edit,new Intent().putExtra("mode","notes"));
@@ -70,9 +71,9 @@ public class WidgetContentService extends RemoteViewsService {
    }
    boolean heading=row.kind==0||row.kind==3;
    RemoteViews v=new RemoteViews(context.getPackageName(),heading?R.layout.widget_heading:R.layout.widget_row);
-   if(heading){v.setTextViewText(R.id.heading_text,row.text);v.setViewVisibility(R.id.heading_line,row.kind==3?View.VISIBLE:View.GONE);if(row.kind==3)v.setOnClickFillInIntent(R.id.heading_text,new Intent().putExtra("mode","notes"));}
+   if(heading){v.setTextViewTextSize(R.id.heading_text,android.util.TypedValue.COMPLEX_UNIT_SP,sp+2);v.setTextViewText(R.id.heading_text,row.text);v.setViewVisibility(R.id.heading_line,row.kind==3?View.VISIBLE:View.GONE);if(row.kind==3)v.setOnClickFillInIntent(R.id.heading_text,new Intent().putExtra("mode","notes"));}
    else {
-    v.setTextViewText(R.id.row_text,row.text);v.setTextColor(R.id.row_text,row.kind==1?0xff555555:0xff111111);
+    v.setTextViewTextSize(R.id.row_text,android.util.TypedValue.COMPLEX_UNIT_SP,row.kind==1?Math.max(10,sp-1):sp);v.setTextViewText(R.id.row_text,row.text);v.setTextColor(R.id.row_text,row.kind==1?0xff555555:0xff111111);
     if(row.kind==2){
      Intent fill=new Intent().putExtra("key",row.key).putExtra("id",row.id).putExtra("date",row.date).putExtra("done",!row.done).putExtra("generation",LifeTracker.generation(context));
      v.setOnClickFillInIntent(R.id.row_root,fill);

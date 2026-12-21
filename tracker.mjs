@@ -495,7 +495,7 @@ function checkin() {
   const day=entry(data,selected);
   const status=dailyProgress(data,selected);
   const visibleSections=logSections().filter(([id])=>id!=='journal'&&sectionVisible(id));
-  const sections=[...visibleSections.filter(([id])=>id!=='monthly'),...visibleSections.filter(([id])=>id==='monthly')];
+  const sections=[...visibleSections.filter(([id])=>!['meals','monthly'].includes(id)),...visibleSections.filter(([id])=>id==='meals'),...visibleSections.filter(([id])=>id==='monthly')];
   const builtIn = {
     habits:()=>`<section class="card panel log-panel" id="log-habits" tabindex="-1">${section('Habits',status.done+' of '+status.total+' complete',button('Manage habits','manage-habits','settings'))}
       ${progress(status.percent)}${habitRows()}${customFields('habits',day)}

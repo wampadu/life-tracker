@@ -900,7 +900,49 @@ function editStep(goalId,id) {
 }
 function settings() {
   openDialog('Settings & backup',`<p class="modal-note">${storageError?'Storage needs attention. Export a backup to keep this session’s entries.':'Your entries are stored in this browser. Use a backup to copy them to another device or restore them later.'}</p>
-    <div class="setting-actions">${button('Customize Daily log','customize-log','settings')}${button('Export backup','backup','download')}<label class="button secondary upload-button">${icon('plus',17)}<span>Restore backup</span><input id="restore-file" type="file" accept=".json,application/json"></label></div>`);
+    <div class="setting-actions">${button('Customize Daily log','customize-log','settings')}${button('Export backup','backup','download')}${button('Import historical data','import-history','download')}<label class="button secondary upload-button">${icon('plus',17)}<span>Restore backup</span><input id="restore-file" type="file" accept=".json,application/json"></label></div>`);
+}
+function historicalImport() {
+  openDialog('Import historical data',`<p class="modal-note">Import a Life Tracker history JSON file or paste history JSON. Existing entries, banner, goals and meal connections are preserved. Only missing fields are filled.</p>
+    <label class="field"><span>History JSON</span><textarea id="history-json" rows="4" placeholder="Paste history JSON here"></textarea></label>
+    <div class="setting-actions">${button('Paste from clipboard','paste-history','download')}<label class="button secondary upload-button">Choose JSON file<input id="history-file" type="file" accept=".json,application/json"></label></div>
+    <div class="modal-actions"><div class="modal-right">${button('Cancel','close-dialog')}${button('Import and merge','merge-history','','button primary')}</div></div>`);
+}
+function mergeHistory(raw) {
+  try {
+    const incoming=JSON.parse(raw);
+    if(!validState(incoming))throw Error('Invalid Life Tracker history.');
+    const next=structuredClone(data);
+    const own=(o,k)=>Object.hasOwn(o,k);
+    const stats={days:0,fields:0,goals:0,tasks:0};
+    for(const habit of incoming.habits)if(!next.habits.some(h=>h.id===habit.id))next.habits.push(habit);
+    for(const [date,source] of Object.entries(incoming.days)){
+      const target=next.days[date]??={};
+      let changed=false;
+      for(const group of ['habits','wellness','nutrition','journal','observations','cycle','custom']){
+        if(!source[group])continue;
+        const dest=target[group]??={};
+        for(const [k,v] of Object.entries(source[group])){
+          if(!own(dest,k)&&!['__proto__','constructor','prototype'].includes(k)){
+            dest[k]=v;changed=true;stats.fields++;
+          }
+        }
+      }
+      if(source.checkedIn&&!own(target,'checkedIn')){target.checkedIn=true;changed=true;}
+      if(changed)stats.days++;
+    }
+    for(const [month,value] of Object.entries(incoming.intentions))if(!own(next.intentions,month))next.intentions[month]=value;
+    for(const [list,items] of Object.entries(incoming.tasks)){
+      const existing=next.tasks[list]??=[];
+      for(const item of items)if(!existing.some(x=>x.id===item.id||x.name.trim().toLowerCase()===item.name.trim().toLowerCase())){existing.push(item);stats.tasks++;}
+    }
+    for(const goal of incoming.goals)if(!next.goals.some(x=>x.id===goal.id||(x.year===goal.year&&x.name.trim().toLowerCase()===goal.name.trim().toLowerCase()))){next.goals.push(goal);stats.goals++;}
+    if(!validState(next))throw Error('Could not validate merged history.');
+    const previous=data;data=next;
+    if(!save()){data=previous;return;}
+    render();
+    openDialog('History imported',`<p class="modal-note">${stats.days} dates updated · ${stats.fields} fields added · ${stats.tasks} tasks and ${stats.goals} yearly goals added. Existing entries were preserved.</p><div class="modal-actions">${button('Done','close-dialog','','button primary')}</div>`);
+  } catch(e){toast(e.message||'Could not import history.');}
 }
 function downloadBackup() {
   const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
@@ -967,6 +1009,9 @@ document.addEventListener('click', event=>{
     case 'toggle-log-field': toggleLayoutItem('hiddenFields',value); editLogSection(element.dataset.section); break;
     case 'import-fitness-meals': importFitnessMeals(); break;
     case 'backup': downloadBackup(); break;
+    case 'import-history': historicalImport(); break;
+    case 'paste-history': navigator.clipboard.readText().then(value=>{const box=dialog.querySelector('#history-json');if(box)box.value=value;}).catch(()=>toast('Long-press the text box and choose Paste.')); break;
+    case 'merge-history': mergeHistory(dialog.querySelector('#history-json')?.value??''); break;
     case 'close-dialog': dialog.close(); break;
     case 'manage-habits': manageHabits(); break;
     case 'add-habit': case 'edit-habit': editHabit(value); break;
@@ -1035,6 +1080,7 @@ document.addEventListener('change', event=>{
   if (control.id==='selected-date' && control.value && control.validity.valid) {
     selected=control.value; render(); return;
   }
+  if (control.id==='history-file') { const file=control.files[0]; if(file)file.text().then(mergeHistory).catch(()=>toast('Could not read history file.')); return; }
   if (control.id==='restore-file') {
     prepareRestore(control.files[0]); return;
   }

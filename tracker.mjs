@@ -854,9 +854,20 @@ function quarterlyChildren(goal){
 function monthlyChildren(item){
   return Object.entries(data.tasks).filter(([k])=>k.startsWith('month:')).flatMap(([key,items])=>items.filter(t=>t.parentId===item.id).map(t=>({key,item:t})));
 }
+// Keep a single original task record; unfinished daily tasks carry forward automatically.
+function dailyGoalRows(date){
+  return Object.keys(data.tasks).filter(key=>/^day:\d{4}-\d{2}-\d{2}$/.test(key)&&key.slice(4)<=date).sort().flatMap(key=>{
+    const origin=key.slice(4);
+    return (data.tasks[key]??[]).flatMap(item=>{
+      const completed=item.done?(item.completedOn||origin):'';
+      if(completed&&completed<date)return [];
+      return [{key,item:{...item,done:!!completed&&completed===date}}];
+    });
+  });
+}
 function taskCard(listKey,title,glyph,tone,otherLists=[]) {
   const keys=[...otherLists,listKey];
-  const list=keys.flatMap(key=>(data.tasks[key] ?? []).map(item=>({item,key})));
+  const list=listKey.startsWith('day:')?dailyGoalRows(listKey.slice(4)):keys.flatMap(key=>(data.tasks[key] ?? []).map(item=>({item,key})));
   const count=list.filter(({item})=>item.done).length;
   return `<article class="card panel goal-card"><div class="goal-card-top">${iconBox(glyph,tone)}<div><h2>${title}</h2><p>${count} of ${list.length} complete</p></div></div>
   ${progress(list.length?Math.round(count/list.length*100):0)}
@@ -1325,7 +1336,13 @@ document.addEventListener('change', event=>{
     save();render();restoreNextEntry(nextEntry);return;
   } else if (task) {
     const item=data.tasks[list]?.find(item=>item.id===task);
-    if (item) item.done=control.checked;
+    if (item) {
+      item.done=control.checked;
+      if(list.startsWith('day:')){
+        if(control.checked)item.completedOn=selected;
+        else delete item.completedOn;
+      }
+    }
   } else if (step) {
     const item=data.goals.find(item=>item.id===goal)?.steps.find(item=>item.id===step);
     if (item) item.done=control.checked;

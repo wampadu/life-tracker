@@ -974,7 +974,7 @@ function habitInsights(dates){
     const eligible=days.filter(day=>day.logged&&day.active.includes(habit));
     const completed=eligible.filter(day=>day.checks[habit.id]===true).length;
     return {habit,completed,logged:eligible.length,percent:eligible.length?Math.round(completed/eligible.length*100):null};
-  });
+  }).sort((a,b)=>(b.logged?b.completed/b.logged:-1)-(a.logged?a.completed/a.logged:-1)||b.completed-a.completed);
   return `<section class="card panel habit-insights">${section('Individual habit insights','Completion rates use logged habit days only. Future, unlogged and inactive days are excluded.')}${rows.length?`<div class="habit-insight-list">${rows.map(({habit,completed,logged,percent})=>`<div class="habit-insight-row" data-habit-insight="${esc(habit.id)}"><span class="habit-icon">${icon(habit.icon,18)}</span><div class="habit-insight-main"><strong>${esc(habit.name)}</strong><small>${logged?completed+' of '+logged+' logged days':'No check-ins yet'}</small><div class="progress-track" role="progressbar" aria-label="${esc(habit.name+' completion')}" ${percent===null?'':'aria-valuenow="'+percent+'"'}><span style="width:${percent??0}%"></span></div></div><strong class="habit-insight-rate">${percent===null?'—':percent+'%'}</strong></div>`).join('')}</div>`:'<p class="empty">No habits active during this period.</p>'}</section>`;
 }
 function mealInsightsBody(dates,yearly=false){

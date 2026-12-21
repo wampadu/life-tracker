@@ -46,15 +46,49 @@ try {
     else storageError = true;
   }
 } catch { storageError = true; }
-const colorThemes=[{"id":"forest","name":"Forest","swatch":"#235a44"},{"id":"lavender","name":"Lavender","swatch":"hsl(267.6 41.8% 24.5%)"},{"id":"rose","name":"Dusty rose","swatch":"hsl(338.6 39.6% 24.5%)"},{"id":"ocean","name":"Ocean blue","swatch":"hsl(211.6 49.3% 24.5%)"},{"id":"sand","name":"Warm sand","swatch":"hsl(34.6 41.8% 24.5%)"},{"id":"slate","name":"Slate","swatch":"hsl(219.6 16.7% 24.5%)"}];
-function activeColorTheme(){return colorThemes.some(t=>t.id===data.colorTheme)?data.colorTheme:'forest';}
-function applyColorTheme(){
-  document.documentElement.dataset.colorTheme=activeColorTheme();
-  const base=getComputedStyle(document.documentElement).getPropertyValue('--base').trim();
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content',base.startsWith('var(')?getComputedStyle(document.body).backgroundColor:base||'#f3f6f2');
+const themePaletteKeys=["192820","586963","f3f6f2","e1e8e0","235a44","bde4a6","e9f3e4","20352806","387151","fbfcfb","40554a","316b50","153d30","204f3d","f4fbf3","e0f0d8","d5f5c43d","e3ffd114","d9e9de","b4e3a37a","c7e5b6","c7e5b625","d8f0c9","3d5147","286448","647568","50635a","e8ece7","e4eae3","47916d","a4c8ae","225e45","e9f3e488","27563e","dce5da","b6d4bd","eaf0e9","48936d","edf0ec","f0f4ef","436757","b9c9bc","315645","eef4ec","245b43","194b36","eaf2e8","e7eee6","4a6054","245d45","17291d17","344d40","d4dfd5","fcfdfb","486557","415749","f6f8f5","e8eee6","26543e","e2f0dd","a7c6a1","2d684d","edf3eb","365946","f1f7ee","f0f5ee","3a5748","edf1ec","152c2145","132a2070","39624d","1b4935","253f3010","486356","f1f6ee","194b35","e7f1e3","a6c4a7","3d7857","d6e2d8","fdfefd","e5f0e2","f8faf7","e4ebe2","e9f1e6","365749","abc6ad","e0efdc","fcfdfc","2e6446","abd0aa","f4fbf5","c5dfc881","254d3ee6","34634e","2a5541","edf4eb","40634e","102c22c7","102c2270","344a3e","438e6c","459775"];
+const legacyThemeColors={forest:'#235a44',lavender:'#61438a',rose:'#88405c',ocean:'#315d84',sand:'#866339',slate:'#485469'};
+function normalizeThemeHex(value){
+  const v=String(value??'').trim().replace(/^#/,'');
+  if(/^[0-9a-f]{6}$/i.test(v))return '#'+v.toLowerCase();
+  if(/^[0-9a-f]{3}$/i.test(v))return '#'+v.toLowerCase().split('').map(x=>x+x).join('');
+  return null;
+}
+function activeColorTheme(){return normalizeThemeHex(data.colorTheme)||legacyThemeColors[data.colorTheme]||'#235a44';}
+function themeHsl(hex){
+  const [r,g,b]=[0,2,4].map(i=>parseInt(hex.slice(i,i+2),16)/255);
+  const max=Math.max(r,g,b),min=Math.min(r,g,b),d=max-min,l=(max+min)/2;
+  let h=0;if(d){h=max===r?((g-b)/d+6)%6:max===g?(b-r)/d+2:(r-g)/d+4;h*=60;}
+  return [h,d?d/(1-Math.abs(2*l-1)):0,l];
+}
+function applyColorTheme(preview){
+  const hex=normalizeThemeHex(preview)||activeColorTheme(),root=document.documentElement;
+  root.removeAttribute('data-color-theme');
+  const [h,s,l]=themeHsl(hex.slice(1)),[baseH,baseS,baseL]=themeHsl('235a44');
+  for(const key of themePaletteKeys){
+    const prop='--palette-'+key;
+    if(hex==='#235a44'){root.style.removeProperty(prop);continue;}
+    const [oh,os,ol]=themeHsl(key),hue=(h+(oh-baseH)*.18+360)%360;
+    const sat=s===0?0:Math.min(.88,os*s/baseS);
+    const light=Math.max(.06,Math.min(.995,ol+(l-baseL)*.16*Math.sin(Math.PI*ol)));
+    const alpha=key.length===8?' / '+(parseInt(key.slice(6),16)/255).toFixed(3):'';
+    root.style.setProperty(prop,'hsl('+hue.toFixed(1)+' '+(sat*100).toFixed(1)+'% '+(light*100).toFixed(1)+'%'+alpha+')');
+  }
+  root.style.setProperty('--brand-hue',(h-baseH)+'deg');
+  root.style.setProperty('--brand-sat',String(s/baseS));
+  root.style.setProperty('--chosen-color',hex);
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content',getComputedStyle(document.body).backgroundColor);
 }
 function themePicker(){
-  return `<h3 class="section-divider">Color theme</h3><p class="theme-caption">Choose a color palette for your entire Life Tracker. Your choice is saved in this browser.</p><div class="theme-picker" role="group" aria-label="Color theme">${colorThemes.map(t=>`<button type="button" class="theme-option" data-action="select-theme" data-value="${t.id}" aria-pressed="${activeColorTheme()===t.id}"><span class="theme-swatch" style="--swatch:${t.swatch}"></span><span>${esc(t.name)}</span><span class="theme-check">${icon('check',15)}</span></button>`).join('')}</div>`;
+  const hex=activeColorTheme();
+  return `<h3 class="section-divider">App color</h3><p class="theme-caption">Choose any color or enter a hex code. The app creates a matching, readable palette.</p><div class="custom-color-picker"><label class="field"><span>Choose color</span><input type="color" id="theme-color-picker" value="${hex}" aria-label="Choose app color"></label><label class="field"><span>Hex code</span><input type="text" id="theme-hex-code" value="${hex}" placeholder="#235A44" maxlength="7" spellcheck="false" autocomplete="off" autocapitalize="off" enterkeyhint="done" aria-describedby="theme-color-note"></label></div><div class="theme-color-actions"><small id="theme-color-note" class="theme-caption" role="status">Saved automatically.</small>${button('Apply','apply-theme','','button secondary')}</div>`;
+}
+function commitThemeColor(value){
+  const hex=normalizeThemeHex(value),field=dialog.querySelector('#theme-hex-code'),picker=dialog.querySelector('#theme-color-picker'),note=dialog.querySelector('#theme-color-note');
+  if(!hex){field?.setAttribute('aria-invalid','true');if(note)note.textContent='Enter a valid 3- or 6-digit hex code.';applyColorTheme();return false;}
+  const prior=data.colorTheme;data.colorTheme=hex;
+  if(!save()){data.colorTheme=prior;applyColorTheme();if(note)note.textContent='Color could not be saved.';return false;}
+  applyColorTheme();if(field){field.value=hex;field.removeAttribute('aria-invalid');}if(picker)picker.value=hex;if(note)note.textContent='Color saved.';return true;
 }
 const views = [
   ['checkin','Daily log','journal'],['goals','Goals','target'],['insights','Insights','chart']
@@ -956,6 +990,7 @@ function restoreNextEntry(target,control){
 document.addEventListener('keydown',event=>{
   if(event.key!=='Enter'||event.isComposing||event.ctrlKey||event.metaKey||event.altKey||event.repeat)return;
   const control=event.target;
+  if(control.id==='theme-hex-code'){event.preventDefault();commitThemeColor(control.value);return;}
   if(!(control instanceof HTMLElement)||control.tagName==='BUTTON'||control.tagName==='SELECT'||(control.tagName==='TEXTAREA'&&event.shiftKey))return;
   const list=entryControls(control),i=list.indexOf(control);
   if(i<0)return;
@@ -1118,13 +1153,7 @@ document.addEventListener('click', event=>{
       if (save()) toast('Check-in saved.');
       render(); break;
     case 'settings': settings(); break;
-    case 'select-theme': {
-      if(!colorThemes.some(t=>t.id===value))break;
-      const previous=data.colorTheme;data.colorTheme=value;
-      if(!save()){data.colorTheme=previous;break;}
-      applyColorTheme();dialog.querySelectorAll('[data-action="select-theme"]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.value===value)));
-      break;
-    }
+    case 'apply-theme': commitThemeColor(dialog.querySelector('#theme-hex-code')?.value); break;
     case 'customize-log': customizeLog(); break;
     case 'edit-banner': editBanner(); break;
     case 'edit-log-section': editLogSection(value); break;
@@ -1175,6 +1204,8 @@ document.addEventListener('click', event=>{
 });
 document.addEventListener('input', event=>{
   const control=event.target;
+  if(control.id==='theme-color-picker'){const field=dialog.querySelector('#theme-hex-code');if(field){field.value=control.value;field.removeAttribute('aria-invalid');}applyColorTheme(control.value);return;}
+  if(control.id==='theme-hex-code'){control.removeAttribute('aria-invalid');const hex=normalizeThemeHex(control.value);if(hex&&control.value.trim().replace(/^#/,'').length===6){const picker=dialog.querySelector('#theme-color-picker');if(picker)picker.value=hex;applyColorTheme(hex);}return;}
   const group=control.dataset.group;
   if (control.type==='range' && control.dataset.rating) {
     setRating(control.dataset.rating,control.valueAsNumber);
@@ -1205,6 +1236,7 @@ document.addEventListener('input', event=>{
 });
 document.addEventListener('change', event=>{
   const control=event.target;
+  if(control.id==='theme-color-picker'||control.id==='theme-hex-code'){commitThemeColor(control.value);return;}
   if (control.id==='selected-date' && control.value && control.validity.valid) {
     selected=control.value; render(); return;
   }

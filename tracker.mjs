@@ -128,6 +128,7 @@ function save() {
   try {
     localStorage.setItem(storageKey,JSON.stringify(data));
     scheduleTrackerSync();
+    refreshDateDots();
     storageError = false;
     return true;
   } catch {
@@ -464,10 +465,29 @@ function toggleLayoutItem(key,id) {
 }
 
 
+// Calendar markers indicate recorded content, not background bookkeeping.
+function hasDateEntry(log){
+  const entered=value=>typeof value==='string'?Boolean(value.trim()):typeof value==='number'?Number.isFinite(value):value===true;
+  const values=group=>Object.values(log[group]??{});
+  if(log.checkedIn===true||values('habits').some(v=>v===true))return true;
+  if(['wellness','nutrition','journal','custom'].some(group=>values(group).some(entered)))return true;
+  if((fitnessMealEntries(log.fitnessMeals)??[]).length)return true;
+  if(values('cycle').some(entered))return true;
+  const obs=log.observations??{};
+  return Object.entries(obs).some(([name,value])=>value===true&&!/(Skipped|SkipOverride)$/.test(name))||
+    ['breakfast','lunch','dinner'].some(id=>obs[id+'SkipOverride']===true);
+}
+function refreshDateDots(){
+  content.querySelectorAll('.date-option').forEach(button=>{
+    const tracked=hasDateEntry(entry(data,button.dataset.value));
+    if(!tracked)button.querySelector('i')?.remove();
+    else if(!button.querySelector('i'))button.insertAdjacentHTML('beforeend','<i aria-label="Has an entry"></i>');
+  });
+}
 function dayPicker() {
   return `<div class="log-date-strip">${dayControls()}<div class="day-options">${weekOf(selected).map(date=>{
     const log=entry(data,date);
-    const tracked=Object.values(log).some(value=>typeof value==='object' && value!==null ? Object.keys(value).length : Boolean(value));
+    const tracked=hasDateEntry(log);
     return `<button type="button" class="date-option" data-action="log-date" data-value="${date}" aria-label="${esc(longDate(date))}" aria-pressed="${date===selected}"><span>${pretty(date,{weekday:'short'})}</span><strong>${Number(date.slice(-2))}</strong>${tracked?'<i aria-label="Has an entry"></i>':''}</button>`;
   }).join('')}</div></div>`;
 }
@@ -530,12 +550,7 @@ function updateFitnessView() {
       container.innerHTML=importedMealList(imported,container.dataset.fitnessMeals);
     });
     updateMealSkipView();
-    content.querySelectorAll('.date-option').forEach(button=>{
-      const hasEntry=Object.values(entry(data,button.dataset.value))
-        .some(value=>typeof value==='object' && value!==null ? Object.keys(value).length : Boolean(value));
-      if (!hasEntry) button.querySelector('i')?.remove();
-      else if (!button.querySelector('i')) button.insertAdjacentHTML('beforeend','<i aria-label="Has an entry"></i>');
-    });
+    refreshDateDots();
   } else if (page==='insights') {
     const target=content.querySelector('[data-meal-review]');
     if(target){const open=[...target.querySelectorAll('details[open]')].map(x=>x.dataset.reviewKey);target.innerHTML=mealInsightsBody(insightDates(),insightsTab==='Yearly');target.querySelectorAll('details').forEach(x=>{if(open.includes(x.dataset.reviewKey))x.open=true;});}

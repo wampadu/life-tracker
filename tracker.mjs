@@ -46,6 +46,16 @@ try {
     else storageError = true;
   }
 } catch { storageError = true; }
+const colorThemes=[{"id":"forest","name":"Forest","swatch":"#235a44"},{"id":"lavender","name":"Lavender","swatch":"hsl(267.6 41.8% 24.5%)"},{"id":"rose","name":"Dusty rose","swatch":"hsl(338.6 39.6% 24.5%)"},{"id":"ocean","name":"Ocean blue","swatch":"hsl(211.6 49.3% 24.5%)"},{"id":"sand","name":"Warm sand","swatch":"hsl(34.6 41.8% 24.5%)"},{"id":"slate","name":"Slate","swatch":"hsl(219.6 16.7% 24.5%)"}];
+function activeColorTheme(){return colorThemes.some(t=>t.id===data.colorTheme)?data.colorTheme:'forest';}
+function applyColorTheme(){
+  document.documentElement.dataset.colorTheme=activeColorTheme();
+  const base=getComputedStyle(document.documentElement).getPropertyValue('--base').trim();
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content',base.startsWith('var(')?getComputedStyle(document.body).backgroundColor:base||'#f3f6f2');
+}
+function themePicker(){
+  return `<h3 class="section-divider">Color theme</h3><p class="theme-caption">Choose a color palette for your entire Life Tracker. Your choice is saved in this browser.</p><div class="theme-picker" role="group" aria-label="Color theme">${colorThemes.map(t=>`<button type="button" class="theme-option" data-action="select-theme" data-value="${t.id}" aria-pressed="${activeColorTheme()===t.id}"><span class="theme-swatch" style="--swatch:${t.swatch}"></span><span>${esc(t.name)}</span><span class="theme-check">${icon('check',15)}</span></button>`).join('')}</div>`;
+}
 const views = [
   ['checkin','Daily log','journal'],['goals','Goals','target'],['insights','Insights','chart']
 ];
@@ -794,10 +804,9 @@ function taskCard(listKey,title,glyph,tone,otherLists=[]) {
 function annualGoalCard(goal,index) {
   const done=goal.steps.filter(item=>item.done).length;
   const children=quarterlyChildren(goal);
-  const rewards = goalTab==='Rewards';
   const rewardStatus=goal.steps.length>0 && done===goal.steps.length;
   return `<article class="card panel goal-card">
-  <div class="goal-card-top">${iconBox(rewards?'gift':'target', ['green','peach','lavender','blue'][index%4])}<div><h2>${esc(goal.name)}</h2><p>${esc(goal.category)} · ${esc(goal.type)}</p></div>${round('Edit '+goal.name,'edit-goal','edit','data-value="'+esc(goal.id)+'"')}</div>
+  <div class="goal-card-top">${iconBox('target', ['green','peach','lavender','blue'][index%4])}<div><h2>${esc(goal.name)}</h2><p>${esc(goal.category)} · ${esc(goal.type)}</p></div>${round('Edit '+goal.name,'edit-goal','edit','data-value="'+esc(goal.id)+'"')}</div>
   ${goal.description?`<p class="goal-description">${esc(goal.description)}</p>`:''}${typeof goal.done==='boolean'?`<label class="observation"><input type="checkbox" class="checkbox" data-annual-done="${esc(goal.id)}" ${goal.done?'checked':''}> Yearly goal completed</label>`:''}${progress(children.length?Math.round(children.filter(x=>x.item.done).length/children.length*100):goal.steps.length?Math.round(done/goal.steps.length*100):goal.done?100:0)}${children.length?`<div class="task-list"><p class="goal-meta">Quarterly goals · ${children.filter(x=>x.item.done).length} of ${children.length} complete</p>${children.map(({key,item})=>`<div class="task-row"><label><input type="checkbox" class="checkbox" data-task="${esc(item.id)}" data-list="${esc(key)}" ${item.done?'checked':''}><span>${esc(item.name)}<small>Q${Number(key.split(':')[2])+1}</small></span></label></div>`).join('')}</div>`:''}
   <p class="goal-meta">${done} of ${goal.steps.length} steps complete</p>
   ${goal.steps.length?`<div class="task-list">${goal.steps.map(step=>`<div class="task-row"><label><input class="checkbox" type="checkbox" data-step="${esc(step.id)}" data-goal="${esc(goal.id)}" ${step.done?'checked':''}><span>${esc(step.name)}${step.due?`<small>${esc(shortDate(step.due))}</small>`:''}</span></label>${round('Edit '+step.name,'edit-step','edit','data-goal="'+esc(goal.id)+'" data-value="'+esc(step.id)+'"')}</div>`).join('')}</div>`:'<p class="empty">Add the steps you’ll take toward this goal.</p>'}
@@ -828,14 +837,14 @@ function goals() {
     cards=['Jan – Mar','Apr – Jun','Jul – Sep','Oct – Dec'].map((range,index)=>taskCard('quarter:'+year+':'+index,'Q'+(index+1)+' · '+range,'target',['green','peach','lavender','blue'][index])).join('');
     actions=yearControls();
   }
-  if (['Yearly','Rewards'].includes(goalTab)) {
+  if (goalTab==='Yearly') {
     period=year;
-    cards=annualGoals.map(annualGoalCard).join('') || `<section class="card panel goal-empty">${iconBox(goalTab==='Rewards'?'gift':'target','green')}<h2>${goalTab==='Rewards'?'Plan a reward':'Set a goal for '+year}</h2><p>Add a goal, break it into dated steps, and decide how you’ll celebrate it.</p>${button('New yearly goal','add-goal','plus','button primary')}</section>`;
+    cards=annualGoals.map(annualGoalCard).join('') || `<section class="card panel goal-empty">${iconBox('target','green')}<h2>${'Set a goal for '+year}</h2><p>Add a goal, break it into dated steps, and decide how you’ll celebrate it.</p>${button('New yearly goal','add-goal','plus','button primary')}</section>`;
     actions=`<div class="intro-actions">${yearControls()}${annualGoals.length?button('New yearly goal','add-goal','plus','button primary'):''}</div>`;
   }
   const quarterCount=Object.entries(data.tasks).filter(([list])=>list.startsWith('quarter:'+year+':')).reduce((sum,[,items])=>sum+items.length,0);
   const summary=quarterCount||annualGoals.length?`<div class="goal-overview" aria-label="Saved goals for ${year}">${quarterCount?button(quarterCount+' quarterly goals','goal-tab','target','button secondary','data-value="Quarterly"'):''}${annualGoals.length?button(annualGoals.length+' yearly goals','goal-tab','calendar','button secondary','data-value="Yearly"'):''}</div>`:'';
-  return `${pageIntro('Goals & rewards',period,actions)}${tabstrip(['Daily','Weekly','Monthly','Quarterly','Yearly','Rewards'],goalTab,'goal-tab','Goal periods')}${summary}<div class="goal-grid ${goalTab==='Monthly'?'monthly-goals':''}">${cards}</div>`;
+  return `${pageIntro('Goals',period,actions)}${tabstrip(['Daily','Weekly','Monthly','Quarterly','Yearly'],goalTab,'goal-tab','Goal periods')}${summary}<div class="goal-grid ${goalTab==='Monthly'?'monthly-goals':''}">${cards}</div>`;
 }
 function yearControls() {
   return `<div class="pager">${round('Previous year','shift-year','left','data-value="-1"')}${round('Next year','shift-year','right','data-value="1"')}</div>`;
@@ -853,7 +862,7 @@ return `<div class="meal-kpis">${[['Meals eaten',v.eaten],['Meals skipped',v.ski
 <p class="meal-review-note">Counts are meal slots, not food items. Empty meals on tracked dates are inferred as skipped unless overridden. Untracked and future dates are not counted as skipped.</p>
 ${groups?`<h3 class="section-divider">Meal totals by month</h3><div class="table-scroll" tabindex="0"><table><thead><tr><th>Month</th><th>Eaten</th><th>Skipped</th><th>Food days</th><th>Snack days</th></tr></thead><tbody>${groups.map(({name,dates})=>{const a=mealReview(data,dates);return `<tr><th scope="row">${name.slice(0,3)}</th><td>${a.eaten}</td><td>${a.skipped}</td><td>${a.daysWithFood}</td><td>${a.snacks}</td></tr>`;}).join('')}</tbody><tfoot><tr><th>Total</th><td>${v.eaten}</td><td>${v.skipped}</td><td>${v.daysWithFood}</td><td>${v.snacks}</td></tr></tfoot></table></div>`:''}
 <h3 class="section-divider">Most frequently logged foods</h3>${v.topFoods.length?`<div class="food-frequency">${v.topFoods.slice(0,10).map(x=>`<div><span>${esc(x.name)}</span><strong>${x.days}d</strong><div class="food-frequency-bar"><i style="width:${Math.round(x.days/v.topFoods[0].days*100)}%"></i></div></div>`).join('')}</div><p class="meal-review-note">Based on distinct days in Fitness Studio; manual entries are shown below.</p>`:'<p class="empty">No synced foods for this period.</p>'}
-<h3 class="section-divider">What you ate</h3>${v.history.length?(groups?`<div class="meal-history">${groups.slice().reverse().map(({name,dates})=>{const days=new Set(dates),rows=v.history.filter(x=>days.has(x.date));return rows.length?`<details data-review-key="${name}"><summary>${name} · ${rows.length} food days</summary>${rows.map(mealHistoryRow).join('')}</details>`:'';}).join('')}</div>`:`<div class="meal-history">${v.history.map(mealHistoryRow).join('')}</div>`):'<p class="empty">No food entries for this period yet.</p>'}`;
+${yearly?'':`<h3 class="section-divider">What you ate</h3>${v.history.length?`<div class="meal-history">${v.history.map(mealHistoryRow).join('')}</div>`:'<p class="empty">No food entries for this period yet.</p>'}`}`;
 }
 function mealInsights(dates,yearly=false){return `<section class="card panel meal-review">${section('Meals & nutrition review','Review meal consistency, skipped meals and the foods you logged.')}<div data-meal-review>${mealInsightsBody(dates,yearly)}</div></section>`;}
 function annual() {
@@ -915,6 +924,7 @@ function alignHabitHistory(){
   grid.scrollTop=Math.max(0,grid.scrollTop+row.getBoundingClientRect().top-grid.getBoundingClientRect().top-header-4);
 }
 function render(){
+  applyColorTheme();
   renderShell();
   const old=content.querySelector('.habit-history'),left=old?.scrollLeft??0,top=old?.scrollTop??0;
   const same=!!old&&renderedGridDate===selected&&page==='checkin';
@@ -1005,7 +1015,7 @@ function editStep(goalId,id) {
 }
 function settings() {
   openDialog('Settings & backup',`<p class="modal-note">${storageError?'Storage needs attention. Export a backup to keep this session’s entries.':'Your entries are stored in this browser. Use a backup to copy them to another device or restore them later.'}</p>
-    <div class="setting-actions">${button('Customize Daily log','customize-log','settings')}${button('Export backup','backup','download')}${button('Import historical data','import-history','download')}<label class="button secondary upload-button">${icon('plus',17)}<span>Restore backup</span><input id="restore-file" type="file" accept=".json,application/json"></label></div>`);
+    ${themePicker()}<div class="setting-actions">${button('Customize Daily log','customize-log','settings')}${button('Export backup','backup','download')}${button('Import historical data','import-history','download')}<label class="button secondary upload-button">${icon('plus',17)}<span>Restore backup</span><input id="restore-file" type="file" accept=".json,application/json"></label></div>`);
 }
 function historicalImport() {
   openDialog('Import historical data',`<p class="modal-note">Import a Life Tracker history JSON file or paste history JSON. Existing entries, banner, goals and meal connections are preserved. Only missing fields are filled.</p>
@@ -1102,12 +1112,19 @@ document.addEventListener('click', event=>{
     case 'shift-month': selected=changeMonthDate(Number(value)); render(); break;
     case 'shift-year': selected=changeMonthDate(Number(value)*12); render(); break;
     case 'insights-tab': insightsTab=value; render(); break;
-    case 'goal-tab': goalTab=value; render(); window.scrollTo(0,0); break;
+    case 'goal-tab': if(['Daily','Weekly','Monthly','Quarterly','Yearly'].includes(value)){goalTab=value; render(); window.scrollTo(0,0);} break;
     case 'save-check-in':
       ensureDay().checkedIn=true;
       if (save()) toast('Check-in saved.');
       render(); break;
     case 'settings': settings(); break;
+    case 'select-theme': {
+      if(!colorThemes.some(t=>t.id===value))break;
+      const previous=data.colorTheme;data.colorTheme=value;
+      if(!save()){data.colorTheme=previous;break;}
+      applyColorTheme();dialog.querySelectorAll('[data-action="select-theme"]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.value===value)));
+      break;
+    }
     case 'customize-log': customizeLog(); break;
     case 'edit-banner': editBanner(); break;
     case 'edit-log-section': editLogSection(value); break;
@@ -1336,6 +1353,7 @@ window.addEventListener('storage', event=>{
     const parsed=JSON.parse(event.newValue);
     if (validState(parsed)) {
       data=parsed;
+      applyColorTheme();
       if (!content.contains(document.activeElement) || !document.activeElement.matches('input:not([type="checkbox"]),textarea')) render();
     }
   } catch { storageError=true; }

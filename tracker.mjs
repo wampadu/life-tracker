@@ -470,12 +470,12 @@ function hasDateEntry(log){
   const entered=value=>typeof value==='string'?Boolean(value.trim()):typeof value==='number'?Number.isFinite(value):value===true;
   const values=group=>Object.values(log[group]??{});
   if(log.checkedIn===true||values('habits').some(v=>v===true))return true;
-  if(['wellness','nutrition','journal','custom'].some(group=>values(group).some(entered)))return true;
-  if((fitnessMealEntries(log.fitnessMeals)??[]).length)return true;
+  if(['wellness','journal'].some(group=>values(group).some(entered)))return true;
+  const mealFields=new Set(getLayout().fields.filter(f=>f.section==='meals').map(f=>f.id));
+  if(Object.entries(log.custom??{}).some(([id,v])=>!mealFields.has(id)&&entered(v)))return true;
   if(values('cycle').some(entered))return true;
   const obs=log.observations??{};
-  return Object.entries(obs).some(([name,value])=>value===true&&!/(Skipped|SkipOverride)$/.test(name))||
-    ['breakfast','lunch','dinner'].some(id=>obs[id+'SkipOverride']===true);
+  return Object.entries(obs).some(([name,value])=>value===true&&!/(Skipped|SkipOverride)$/.test(name));
 }
 function refreshDateDots(){
   content.querySelectorAll('.date-option').forEach(button=>{

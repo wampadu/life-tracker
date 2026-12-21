@@ -457,3 +457,9 @@ input[type=range],.rating-range,.banner-slider input[type=range]{accent-color:va
 .reward-note{color:var(--theme-accent);background:var(--soft-green)}
 .meal-ratio-track{background:var(--line)}
 .log-jump{scrollbar-color:var(--theme-scroll-thumb) var(--theme-scroll-track)}
+
+/* Hide the page and floating section strip scrollbars without disabling scrolling. */
+html,body,.log-jump{scrollbar-width:none;-ms-overflow-style:none}
+html::-webkit-scrollbar,body::-webkit-scrollbar,.log-jump::-webkit-scrollbar{display:none;width:0;height:0}
+.brand strong{white-space:nowrap}
+@media(max-width:300px){.brand strong{display:block;font-size:.75rem}.brand-icon{width:23px;height:23px}.brand{gap:4px}}

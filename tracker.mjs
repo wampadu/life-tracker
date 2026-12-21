@@ -228,13 +228,94 @@ const bannerImage = value => typeof value==='string' && value.length<=800000 && 
 function bannerTitle() {
   return typeof data.logBanner?.title==='string' ? data.logBanner.title.trim().slice(0,100) || 'Daily log' : 'Daily log';
 }
+function bannerSettings(value={}) {
+  const bound=(v,fallback,min,max)=>Number.isFinite(Number(v))&&v!==null&&v!==undefined?Math.max(min,Math.min(max,Number(v))):fallback;
+  return {zoom:bound(value.zoom,100,25,300),x:bound(value.x,0,-100,100),y:bound(value.y,0,-100,100)};
+}
+function attachBannerArtwork(element,source,initial) {
+  if (!element || !source) return ()=>{};
+  let settings=bannerSettings(initial);
+  let disposed=false;
+  const image=new Image();
+  const paint=()=>{
+    if(disposed||!element.isConnected||!image.naturalWidth)return;
+    const w=element.clientWidth,h=element.clientHeight;
+    if(!w||!h)return;
+    const factor=Math.max(w/image.naturalWidth,h/image.naturalHeight)*settings.zoom/100;
+    const iw=image.naturalWidth*factor,ih=image.naturalHeight*factor;
+    element.style.backgroundImage='url("'+source+'")';
+    element.style.backgroundSize=iw+'px '+ih+'px';
+    element.style.backgroundPosition=((w-iw)/2+w*settings.x/100)+'px '+((h-ih)/2+h*settings.y/100)+'px';
+  };
+  const observer=new ResizeObserver(paint);
+  observer.observe(element);
+  image.onload=paint;image.src=source;
+  const update=next=>{settings=bannerSettings(next);paint();};
+  update.dispose=()=>{disposed=true;observer.disconnect();image.onload=null;};
+  return update;
+}
+let bannerArtwork;
+function initBannerArtwork(){
+  bannerArtwork?.dispose?.();
+  bannerArtwork=attachBannerArtwork(content.querySelector('.banner-picture'),bannerImage(data.logBanner?.image),data.logBanner);
+}
 function editBanner() {
   const image=bannerImage(data.logBanner?.image);
   openDialog('Customize banner',`<p class="modal-note">Change the Daily log title and background picture. These settings apply to all dates and are saved on this device.</p>
     ${field('Banner title','title',data.logBanner?.title,{placeholder:'Daily log'})}
-    ${image?`<img class="banner-preview" src="${esc(image)}" alt="Current banner picture"><label class="observation"><input class="checkbox" type="checkbox" name="removeImage"> Remove picture</label>`:''}
-    <label class="field"><span>Choose a picture</span><input type="file" name="bannerPicture" accept="image/*"><small>Choose a photo from your device. It will be resized automatically and included in your local backups.</small></label>
+    <label class="field"><span>Choose a picture</span><input type="file" name="bannerPicture" accept="image/*"><small>Your picture stays on this device and in your backups.</small></label>
+    <div class="banner-editor" ${image?'':'hidden'}>
+      <div class="banner-preview banner-drag-preview" role="img" aria-label="Live picture preview; drag to move the image"></div>
+      <small>Drag the picture to move it. Smaller pictures repeat automatically.</small>
+      ${[['zoom','Picture size',25,300,'%'],['x','Move horizontally',-100,100,'%'],['y','Move vertically',-100,100,'%']].map(([id,label,min,max,unit])=>`<label class="banner-slider"><span>${label}<output data-banner-value="${id}">${bannerSettings(data.logBanner)[id]}${unit}</output></span><input type="range" name="${id}" min="${min}" max="${max}" step="1" value="${bannerSettings(data.logBanner)[id]}"></label>`).join('')}
+      <button class="button secondary" type="button" data-reset-picture>Reset size and position</button>
+      ${image?`<label class="observation"><input class="checkbox" type="checkbox" name="removeImage"> Remove picture</label>`:''}
+    </div>
     ${modalActions()}`,'banner-form');
+  const form=dialog.querySelector('#banner-form');
+  const editor=form.querySelector('.banner-editor'),preview=form.querySelector('.banner-preview');
+  let source=image,objectUrl='',artwork,drag;
+  const settings=()=>bannerSettings({zoom:form.elements.zoom.value,x:form.elements.x.value,y:form.elements.y.value});
+  const update=()=>{
+    const values=settings();
+    for(const id of ['zoom','x','y'])form.querySelector('[data-banner-value="'+id+'"]').textContent=values[id]+'%';
+    artwork?.(values);
+  };
+  const previewSource=()=>{
+    artwork?.dispose?.();
+    editor.hidden=!source;
+    preview.style.backgroundImage='';
+    if(source)artwork=attachBannerArtwork(preview,source,settings());
+    update();
+  };
+  const cleanup=()=>{artwork?.dispose?.();if(objectUrl)URL.revokeObjectURL(objectUrl);};
+  dialog.addEventListener('close',cleanup,{once:true});
+  form.elements.bannerPicture.addEventListener('change',()=>{
+    if(objectUrl)URL.revokeObjectURL(objectUrl);
+    const file=form.elements.bannerPicture.files[0];
+    objectUrl=file?URL.createObjectURL(file):'';
+    source=objectUrl||image;
+    if(form.elements.removeImage)form.elements.removeImage.checked=false;
+    previewSource();
+  });
+  form.elements.removeImage?.addEventListener('change',()=>{preview.style.visibility=form.elements.removeImage.checked?'hidden':'visible';});
+  for(const id of ['zoom','x','y'])form.elements[id].addEventListener('input',update);
+  form.querySelector('[data-reset-picture]').addEventListener('click',()=>{
+    form.elements.zoom.value=100;form.elements.x.value=0;form.elements.y.value=0;update();
+  });
+  preview.addEventListener('pointerdown',event=>{
+    if(!source)return;
+    const s=settings();drag={id:event.pointerId,x:event.clientX,y:event.clientY,startX:s.x,startY:s.y};
+    preview.setPointerCapture(event.pointerId);
+  });
+  preview.addEventListener('pointermove',event=>{
+    if(drag?.id!==event.pointerId)return;
+    form.elements.x.value=Math.round(drag.startX+(event.clientX-drag.x)*100/Math.max(1,preview.clientWidth));
+    form.elements.y.value=Math.round(drag.startY+(event.clientY-drag.y)*100/Math.max(1,preview.clientHeight));
+    update();
+  });
+  for(const type of ['pointerup','pointercancel','lostpointercapture'])preview.addEventListener(type,()=>{drag=undefined;});
+  previewSource();
 }
 async function compressBannerPicture(file) {
   if (!file.type.startsWith('image/')) throw new Error('Choose an image file.');
@@ -267,7 +348,7 @@ async function saveBanner(form,fields) {
     if (!form.isConnected || !dialog.open) return;
     const title=String(fields.title??'').trim().slice(0,100);
     const previous=data.logBanner;
-    if (title||image) data.logBanner={title,image};
+    if (title||image) data.logBanner={title,image,...bannerSettings(fields)};
     else delete data.logBanner;
     if (!save()) {
       if (previous===undefined) delete data.logBanner; else data.logBanner=previous;
@@ -358,7 +439,7 @@ function checkin() {
   };
   const image=bannerImage(data.logBanner?.image);
   return `<section class="hero log-hero ${image?'has-banner-image':''}" aria-label="${esc(bannerTitle())}">
-    ${image?`<img class="banner-picture" src="${esc(image)}" alt=""><div class="banner-shade" aria-hidden="true"></div>`:'' }
+    ${image?`<div class="banner-picture" aria-hidden="true"></div><div class="banner-shade" aria-hidden="true"></div>`:'' }
     <div class="hero-art" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><span class="art-dot"></span><span class="art-spark">${icon('spark',31)}</span></div>
     <div class="hero-content"><span class="hero-date">${icon('sun',16)} ${esc(pretty(selected,{weekday:'long',month:'long',day:'numeric'}))}</span>
       <h1>${esc(bannerTitle())}</h1><p id="hero-intention" ${intention?'':'hidden'}>${esc(intention)}</p></div>
@@ -380,7 +461,8 @@ try {
 let fitnessPairing;
 let fitnessRequest;
 let lastFitnessRequest=0;
-let fitnessSyncMessage=fitnessToken?'Syncing with My Fitness Studio…':'Connect once to sync meals when you open Life Tracker.';
+let fitnessSyncMessage=fitnessToken?'Syncing with My Fitness Studio…':'Connect once in this browser to automatically sync your Fitness Studio meals.';
+let fitnessPairTimer;
 
 function updateFitnessSyncMessage(message) {
   fitnessSyncMessage=message;
@@ -428,8 +510,8 @@ function requestFitnessSync(force=false) {
     if (changed===null) throw new Error('Invalid meal sync response');
     const stored=!changed || save();
     updateFitnessSyncMessage(stored?'Synced with My Fitness Studio':'Could not save synced meals on this device.');
-    if (changed) updateFitnessView();
-  }).catch(()=>updateFitnessSyncMessage('Fitness Studio sync is temporarily unavailable.'))
+    updateFitnessView();
+  }).catch(()=>updateFitnessSyncMessage('Fitness Studio sync is temporarily unavailable. Retrying automatically.'))
     .finally(()=>{fitnessRequest=undefined;});
 }
 function importFitnessMeals() {
@@ -442,12 +524,23 @@ function importFitnessMeals() {
     return;
   }
   const nonce=uid();
-  const popup=window.open(fitnessOrigin+'/connect-life-tracker.html#'+nonce,'_blank','popup,width=480,height=540');
+  const popup=window.open(fitnessOrigin+'/connect-life-tracker.html#'+nonce,'_blank');
   if (!popup) {
     toast('Allow pop-ups for Life Tracker to connect My Fitness Studio.');
     return;
   }
   fitnessPairing={nonce,popup};
+  updateFitnessSyncMessage('Complete the Fitness Studio connection in the new tab.');
+  clearInterval(fitnessPairTimer);
+  fitnessPairTimer=setInterval(()=>{
+    if (!fitnessPairing || fitnessPairing.popup.closed) {
+      clearInterval(fitnessPairTimer);
+      if (fitnessPairing) {
+        fitnessPairing=undefined;
+        updateFitnessSyncMessage('Connection not completed. Tap Connect Fitness Studio again in Chrome.');
+      }
+    }
+  },1000);
 }
 window.addEventListener('message',event=>{
   const message=event.data;
@@ -459,6 +552,7 @@ window.addEventListener('message',event=>{
   }
   if (message.type!=='fitness-studio:connection-ready' || typeof message.token!=='string' || !fitnessTokenPattern.test(message.token)) return;
   fitnessPairing=undefined;
+  clearInterval(fitnessPairTimer);
   fitnessToken=message.token;
   try { localStorage.setItem(fitnessTokenKey,fitnessToken); }
   catch { toast('This browser could not save the meal connection.'); }
@@ -466,7 +560,16 @@ window.addEventListener('message',event=>{
 });
 document.addEventListener('visibilitychange',()=>{if (!document.hidden) requestFitnessSync();});
 window.addEventListener('pageshow',event=>{if (event.persisted) requestFitnessSync();});
-window.addEventListener('online',()=>requestFitnessSync());
+window.addEventListener('online',()=>requestFitnessSync(true));
+window.addEventListener('focus',()=>requestFitnessSync());
+window.addEventListener('storage',event=>{
+  if(event.key!==fitnessTokenKey)return;
+  const token=event.newValue??'';
+  fitnessToken=fitnessTokenPattern.test(token)?token:'';
+  if(fitnessToken)requestFitnessSync(true);
+  else updateFitnessSyncMessage('Connect Fitness Studio to resume automatic sync.');
+});
+setInterval(()=>{if(!document.hidden)requestFitnessSync();},20000);
 function importedMealList(imported,id) {
   const items=imported.filter(meal=>mealSlot(meal.type)===id);
   return items.length?`<div class="imported-meals"><strong>My Fitness Studio</strong><ul>${items.map(({name,portion})=>`<li>${esc(name)}${portion?' · '+esc(portion):''}</li>`).join('')}</ul></div>`:'';
@@ -747,6 +850,7 @@ function render() {
   const left = previousGrid?.scrollLeft ?? 0;
   const top = previousGrid?.scrollTop ?? 0;
   content.innerHTML = ({checkin,goals,insights})[page]();
+  initBannerArtwork();
   content.querySelector('.table-scroll')?.scrollTo({left,top});
 }
 
@@ -836,7 +940,7 @@ document.addEventListener('click', event=>{
     case 'open-day': go('checkin',value); break;
     case 'open-journal': go('checkin',value,'log-journal'); break;
     case 'cycle-date': go('checkin',value,'log-cycle'); break;
-    case 'log-date': selected=value; render(); break;
+    case 'log-date': selected=value; render(); requestFitnessSync(); break;
     case 'jump': jumpTo(value); break;
     case 'cycle-settings': cycleSettings(); break;
     case 'past-cycle': pastCycle(); break;

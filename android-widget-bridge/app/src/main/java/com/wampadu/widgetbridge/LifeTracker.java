@@ -1,0 +1,97 @@
+package com.wampadu.widgetbridge;
+import android.content.Context;
+import org.json.*;
+import java.net.*;
+import javax.net.ssl.HttpsURLConnection;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.time.*;
+import java.util.*;
+
+final class LifeTracker {
+ static final String SITE="https://wampadu.github.io/life-tracker/#goals";
+ private static final String API="https://wendy-workspace-api.wendyampadu.workers.dev";
+ static final Object LOCK=new Object();
+ static String today(){return LocalDate.now(ZoneId.of("America/Toronto")).toString();}
+ static boolean validToken(String t){return t!=null&&t.matches("[A-Za-z0-9_-]{43}");}
+ static final class HttpError extends IOException {final int status;HttpError(int s){super("HTTP "+s);status=s;}}
+ private static JSONObject request(String path,String method,String token,JSONObject body) throws Exception{
+  HttpsURLConnection conn=(HttpsURLConnection)new URL(API+path).openConnection();
+  try{
+   conn.setInstanceFollowRedirects(false);conn.setConnectTimeout(8000);conn.setReadTimeout(12000);conn.setRequestMethod(method);conn.setRequestProperty("Accept","application/json");
+   if(!token.isEmpty())conn.setRequestProperty("Authorization","Bearer "+token);
+   if(body!=null){conn.setDoOutput(true);conn.setRequestProperty("Content-Type","application/json");try(OutputStream out=conn.getOutputStream()){out.write(body.toString().getBytes(StandardCharsets.UTF_8));}}
+   int status=conn.getResponseCode();if(status<200||status>=300)throw new HttpError(status);
+   try(InputStream in=conn.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1){out.write(b,0,n);if(out.size()>12_000_000)throw new IOException("Response too large");}String json=out.toString("UTF-8");return json.isEmpty()?new JSONObject():new JSONObject(json);}
+  }finally{conn.disconnect();}
+ }
+ static String token(Context c){return Vault.get(c,"session");}
+ static String generation(Context c){return Vault.get(c,"generation");}
+ static boolean linked(Context c){return validToken(token(c));}
+ static void pair(Context c,String code)throws Exception{
+  if(!validToken(code))throw new IllegalArgumentException("Enter the complete pairing code.");
+  synchronized(LOCK){
+   JSONObject result=request("/devices/redeem","POST","",new JSONObject().put("code",code));
+   String token=result.optString("session");if(!validToken(token))throw new IOException("Pairing failed");
+   Vault.clear(c);Vault.put(c,"session",token);Vault.put(c,"generation",UUID.randomUUID().toString());Vault.status(c,"Connected"); 
+  }
+ }
+ static void unlink(Context c){
+  synchronized(LOCK){String t=token(c);Vault.clear(c);Vault.status(c,"Not connected");if(validToken(t))try{request("/logout","POST",t,null);}catch(Exception ignored){}}
+ }
+ private static JSONObject load(String token)throws Exception{
+  if(!validToken(token))throw new IOException("Connect first");
+  JSONObject remote=request("/life-tracker","GET",token,null);
+  if(remote.optLong("revision",-1)<0)throw new IOException("Invalid revision");
+  JSONObject s=remote.optJSONObject("state");if(s==null||s.optInt("version")!=1||s.optJSONObject("tasks")==null)throw new IOException("Open and sync Life Tracker first");
+  return remote;
+ }
+ static String notes(JSONObject state){
+  if(state.opt("ongoingNotes") instanceof String)return state.optString("ongoingNotes");
+  JSONObject days=state.optJSONObject("days");if(days!=null){ArrayList<String> keys=new ArrayList<>();days.keys().forEachRemaining(keys::add);keys.sort(Collections.reverseOrder());for(String k:keys){JSONObject d=days.optJSONObject(k),j=d==null?null:d.optJSONObject("journal");if(j!=null&&!j.optString("reflection").trim().isEmpty())return j.optString("reflection");}}
+  return "";
+ }
+ static JSONObject projection(JSONObject state,String date)throws JSONException{
+  JSONObject tasks=state.getJSONObject("tasks");ArrayList<String> keys=new ArrayList<>();tasks.keys().forEachRemaining(keys::add);Collections.sort(keys);
+  JSONArray rows=new JSONArray();int done=0;
+  for(String k:keys){if(!k.matches("day:\\d{4}-\\d{2}-\\d{2}")||k.substring(4).compareTo(date)>0)continue;JSONArray a=tasks.optJSONArray(k);if(a==null)continue;
+   for(int i=0;i<a.length();i++){JSONObject item=a.optJSONObject(i);if(item==null)continue;String completed=item.optBoolean("done")?item.optString("completedOn",k.substring(4)):"";if(!completed.isEmpty()&&completed.compareTo(date)<0)continue;boolean checked=completed.equals(date);if(checked)done++;
+    rows.put(new JSONObject().put("key",k).put("id",item.optString("id")).put("name",item.optString("name")).put("done",checked));
+   }
+  }
+  return new JSONObject().put("date",date).put("rows",rows).put("done",done).put("notes",notes(state)).put("updated",System.currentTimeMillis());
+ }
+ static JSONObject cached(Context c){try{return new JSONObject(Vault.get(c,"snapshot"));}catch(Exception e){return new JSONObject();}}
+ private static void store(Context c,JSONObject state)throws Exception{Vault.put(c,"snapshot",projection(state,today()).toString());Vault.status(c,"");}
+ static void refresh(Context c)throws Exception{synchronized(LOCK){JSONObject remote=load(token(c));store(c,remote.getJSONObject("state"));}}
+ interface Mutation {void apply(JSONObject state)throws Exception;}
+ private static void mutate(Context c,Mutation change)throws Exception{
+  synchronized(LOCK){String token=token(c);
+   for(int tries=0;tries<3;tries++){
+    JSONObject remote=load(token),state=remote.getJSONObject("state");change.apply(state);
+    try{request("/life-tracker","PUT",token,new JSONObject().put("state",state).put("revision",remote.getLong("revision")));store(c,state);return;}
+    catch(HttpError e){if(e.status!=409)throw e;}
+   }throw new IOException("Concurrent update; please retry");
+  }
+ }
+ static void toggle(Context c,String key,String id,String date,boolean done)throws Exception{
+  if(!today().equals(date))throw new IOException("Date changed; refresh first");
+  mutate(c,state->{JSONArray a=state.getJSONObject("tasks").optJSONArray(key);if(a==null)throw new IOException("Goal no longer exists");
+   for(int i=0;i<a.length();i++){JSONObject item=a.getJSONObject(i);if(!id.equals(item.optString("id")))continue;
+    String completed=item.optBoolean("done")?item.optString("completedOn",key.substring(4)):"";
+    if(!completed.isEmpty()&&!completed.equals(date))throw new IOException("Goal changed; refresh first");
+    item.put("done",done);if(done)item.put("completedOn",date);else item.remove("completedOn");return;
+   }throw new IOException("Goal no longer exists");
+  });
+ }
+ static void add(Context c,String name)throws Exception{
+  if(name.trim().isEmpty()||name.length()>300)throw new IOException("Enter a goal up to 300 characters");
+  String id=UUID.randomUUID().toString(),key="day:"+today();
+  mutate(c,state->{JSONObject tasks=state.getJSONObject("tasks");JSONArray a=tasks.optJSONArray(key);if(a==null){a=new JSONArray();tasks.put(key,a);}for(int i=0;i<a.length();i++)if(id.equals(a.getJSONObject(i).optString("id")))return;a.put(new JSONObject().put("id",id).put("name",name.trim()).put("done",false));});
+ }
+ static void saveNotes(Context c,String original,String value)throws Exception{
+  if(value.length()>12000)throw new IOException("Notes can contain up to 12,000 characters");
+  mutate(c,state->{String current=notes(state);if(!current.equals(original)&&!current.equals(value))throw new IOException("Notes changed elsewhere. Refresh and merge your edits.");state.put("ongoingNotes",value);});
+ }
+ static String error(Exception e){if(e instanceof HttpError){int n=((HttpError)e).status;if(n==401||n==403)return "Session expired · relink";if(n==400||n==404||n==410)return "Invalid or expired code / unavailable connection";}if(e instanceof java.net.SocketTimeoutException||e instanceof java.net.UnknownHostException)return "Offline · tap refresh";String m=e.getMessage();return m==null?"Sync failed · retry":m.length()>120?"Sync failed · retry":m;}
+}

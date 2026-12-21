@@ -443,7 +443,7 @@ function checkin() {
     <div class="hero-art" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><span class="art-dot"></span><span class="art-spark">${icon('spark',31)}</span></div>
     <div class="hero-content"><span class="hero-date">${icon('sun',16)} ${esc(pretty(selected,{weekday:'long',month:'long',day:'numeric'}))}</span>
       <h1>${esc(bannerTitle())}</h1><p id="hero-intention" ${intention?'':'hidden'}>${esc(intention)}</p></div>
-    ${button('Customize','customize-log','settings','button hero-customize')}</section>
+    </section>
     ${dayPicker()}
     <nav class="log-jump" aria-label="Daily log sections">${sections.map(([id,label])=>`<a href="#log-${id}" data-action="jump" data-value="log-${id}">${esc(label)}</a>`).join('')}</nav>
     <div class="log-stack">${sections.map(([id,label])=>Object.hasOwn(builtIn,id)?builtIn[id]():`<section class="card panel log-panel" id="log-${id}" tabindex="-1">${section(esc(label),'')}${customFields(id,day)||button('Add field','edit-log-field','plus','button secondary','data-section="'+id+'"')}</section>`).join('')}</div>`;

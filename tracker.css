@@ -411,3 +411,12 @@ dialog::backdrop { background: #132a2070; }
 .fitness-status-row { display:flex;align-items:baseline;flex-wrap:wrap;column-gap:8px; }
 .fitness-status-row .button { font-size:.78rem;min-height:30px;padding:3px 5px; }
 @media(max-width:620px){.tabstrip[aria-label="Goal periods"]{width:100%;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));}.tabstrip[aria-label="Goal periods"] button{padding-inline:4px;}}
+
+/* Compact, fully functional Life Tracker in a resizable workspace panel. */
+@media(max-width:420px){
+ .top-inner{padding:6px 9px;gap:5px;min-height:48px}.brand{gap:6px}.brand img{width:27px;height:27px}.brand strong{font-size:.85rem}.top-tools{gap:4px}.top-date{font-size:.7rem;padding:4px 5px;gap:3px;min-height:32px}.top-date svg{width:13px}.top-tools .icon-button{min-width:32px;width:32px;min-height:32px}.top-tools .text-button{font-size:.68rem;padding:3px}
+ main{padding-inline:9px}.log-hero .hero-content{padding:16px}.log-hero h1{font-size:clamp(1.6rem,7vw,2.4rem)}.log-hero{min-height:110px}
+ .log-date-strip{flex-wrap:wrap}.log-date-strip .day-options{min-width:0;flex:1 1 100%}.log-date-strip .pager{margin-left:auto}.date-option{min-width:0;padding-inline:1px}.date-option span{font-size:.62rem}
+ .section-heading{flex-wrap:wrap;gap:8px}.section-heading>div{min-width:0}.section-heading .button{max-width:100%;white-space:normal}.fields{grid-template-columns:1fr}.cycle-summary{grid-template-columns:1fr}.tabstrip{max-width:100%}.tabstrip button{white-space:normal}.page-heading{flex-wrap:wrap}.goal-card-top{min-width:0}.goal-card-top>div{min-width:0;overflow-wrap:anywhere}
+}
+@media(max-width:300px){.brand strong{display:none}.top-inner{gap:4px}.hero-date{font-size:.67rem}.nav-link{font-size:.7rem}.rating-faces button{min-width:0;padding:0}.goal-overview .button{white-space:normal}}

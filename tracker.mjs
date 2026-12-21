@@ -69,14 +69,16 @@ function applyColorTheme(preview){
   for(const key of themePaletteKeys){
     const prop='--palette-'+key;
     if(hex==='#235a44'){root.style.removeProperty(prop);continue;}
-    const [oh,os,ol]=themeHsl(key),hue=(h+(oh-baseH)*.18+360)%360;
+    const [,os,ol]=themeHsl(key),hue=h;
     const sat=s===0?0:Math.min(.88,os*s/baseS);
     const light=Math.max(.06,Math.min(.995,ol+(l-baseL)*.16*Math.sin(Math.PI*ol)));
     const alpha=key.length===8?' / '+(parseInt(key.slice(6),16)/255).toFixed(3):'';
     root.style.setProperty(prop,'hsl('+hue.toFixed(1)+' '+(sat*100).toFixed(1)+'% '+(light*100).toFixed(1)+'%'+alpha+')');
   }
-  root.style.setProperty('--brand-hue',(h-baseH)+'deg');
-  root.style.setProperty('--brand-sat',String(s/baseS));
+  const accentLight=Math.min(34,Math.max(19,l*100)),accentSat=Math.min(82,s*100);
+  root.style.setProperty('--theme-accent','hsl('+h.toFixed(1)+' '+accentSat.toFixed(1)+'% '+accentLight.toFixed(1)+'%)');
+  root.style.setProperty('--theme-scroll-thumb','hsl('+h.toFixed(1)+' '+Math.min(48,s*65).toFixed(1)+'% 57%)');
+  root.style.setProperty('--theme-scroll-track','hsl('+h.toFixed(1)+' '+Math.min(24,s*40).toFixed(1)+'% 94%)');
   root.style.setProperty('--chosen-color',hex);
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content',getComputedStyle(document.body).backgroundColor);
 }
@@ -162,7 +164,7 @@ window.addEventListener('popstate', () => {
 function renderShell() {
   navigation.innerHTML = `<div class="nav-inner">${views.map(([id,label,glyph]) => `<a class="nav-link ${page===id?'active':''}" href="#${id}" data-action="go" data-value="${id}" ${page===id?'aria-current="page"':''}>${icon(glyph,20)}<span>${label}</span></a>`).join('')}</div>`;
   header.innerHTML = `<div class="top-inner">
-    <a class="brand" href="#checkin" data-action="go" data-value="checkin"><img src="icon.png" alt="" width="35" height="35"><strong>Life Tracker</strong></a>
+    <a class="brand" href="#checkin" data-action="go" data-value="checkin" aria-label="Life Tracker home" title="Life Tracker"><svg class="brand-icon" viewBox="0 0 36 36" width="35" height="35" aria-hidden="true"><rect class="brand-bg" width="36" height="36" rx="10"/><g fill="#fff"><rect x="9" y="19" width="5" height="9" rx="2.5"/><rect x="15.5" y="13" width="5" height="15" rx="2.5"/><rect x="22" y="7" width="5" height="21" rx="2.5"/></g></svg></a>
     <div class="top-tools">${selected===today()?'':button('Today','today','','button text-button')}<label class="top-date">${icon('calendar',17)}<span>${pretty(selected,{month:'short',day:'numeric',year:'numeric'})}</span><input type="date" id="selected-date" min="2000-01-01" max="2099-12-31" aria-label="Selected date" value="${selected}"></label>
     ${round('Settings & backup','settings','settings')}</div></div>`;
 }
@@ -275,8 +277,8 @@ const bannerImage = value => typeof value==='string' && value.length<=800000 && 
 // Compact workspace presentation does not change the saved standalone banner.
 const workspaceEmbed=(()=>{try{return window.parent!==window && (new URLSearchParams(location.search).get('embed')==='workspace'||(window.parent.location.origin===location.origin&&window.parent.location.pathname.startsWith('/workspace')));}catch{return window.parent!==window&&new URLSearchParams(location.search).get('embed')==='workspace';}})();
 function bannerTitle() {
-  if(workspaceEmbed)return 'Log';
-  return typeof data.logBanner?.title==='string' ? data.logBanner.title.trim().slice(0,100) || 'Daily log' : 'Daily log';
+  const fallback=workspaceEmbed?'Log':'Daily log';
+  return typeof data.logBanner?.title==='string' ? data.logBanner.title.trim().slice(0,100) || fallback : fallback;
 }
 function bannerSettings(value={}) {
   const bound=(v,fallback,min,max)=>Number.isFinite(Number(v))&&v!==null&&v!==undefined?Math.max(min,Math.min(max,Number(v))):fallback;
@@ -487,7 +489,7 @@ function checkin() {
     meals:()=>mealPanel(day),
     cycle:()=>`<section class="card panel log-panel cycle-panel" id="log-cycle" tabindex="-1"><div data-cycle-panel>${cyclePanel()}</div>${customFields('cycle',day)}</section>`,
   };
-  const image=workspaceEmbed?'':bannerImage(data.logBanner?.image);
+  const image=bannerImage(data.logBanner?.image);
   return `<section class="hero log-hero ${image?'has-banner-image':''}" aria-label="${esc(bannerTitle())}">
     ${image?`<div class="banner-picture" aria-hidden="true"></div><div class="banner-shade" aria-hidden="true"></div>`:'' }
     <div class="hero-art" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><span class="art-dot"></span><span class="art-spark">${icon('spark',31)}</span></div>

@@ -1048,7 +1048,7 @@ function insights() {
       </div>
       <section class="card panel chart-card">${section('Habit progress','Completion by day. Tap a bar to open that log.')}${chart(dates)}
       <div class="chart-footer"><span><i class="legend logged"></i> Completion</span><span><i class="legend"></i> No check-in</span></div></section>
-      ${insightsTab==='Monthly'?habitInsights(dates):''}
+      ${habitInsights(dates)}
       <div class="dashboard-grid insights-detail">
         <section class="card panel">${section('Wellness averages','Averages use days with a value.')}
         ${metrics.length?`<dl class="metric-pairs">${metrics.map(([id,label,,,,unit])=>`<div><dt>${label}</dt><dd>${average(data,dates,id)}${unit?' '+unit:''}</dd></div>`).join('')}</dl>`:'<p class="empty">Log wellness entries to see your averages.</p>'}</section>

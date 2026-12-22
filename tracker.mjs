@@ -1159,7 +1159,7 @@ function annual() {
 }
 
 const aiEndpoint='https://life-tracker-insights.wendyampadu.workers.dev/insights';
-const aiCacheKey='life-tracker-ai-cache-v5',aiPrefsKey='life-tracker-ai-prefs-v1';
+const aiCacheKey='life-tracker-ai-cache-v6',aiPrefsKey='life-tracker-ai-prefs-v1';
 const aiSections=[['achievements','Achievements','gift'],['time','Time utilization','calendar'],['journal','Journal reflections','book'],['habits','Habits and wellness trends','activity'],['goals','Goal progress','target'],['improvement','Areas for improvement','spark'],['recommendations','Recommendations','check']];
 let aiTimer=0,aiRequest=null,aiViewKey='',aiOpen=new Set(),aiFailures=new Map();
 const aiRead=(key,fallback)=>{try{return JSON.parse(localStorage.getItem(key)||'null')??fallback;}catch{return fallback;}};

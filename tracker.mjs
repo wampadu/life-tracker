@@ -1166,7 +1166,7 @@ const aiRead=(key,fallback)=>{try{return JSON.parse(localStorage.getItem(key)||'
 function aiPrefs(){const p=aiRead(aiPrefsKey,{});return {enabled:p.enabled!==false,notes:p.notes!==false};}
 function aiSettings(){
  const p=aiPrefs();
- return `<h3 class="section-divider">AI insights</h3><p class="modal-note">Monthly and yearly reports use Gemini. When enabled, relevant logs are sent to Google when you view these tabs. Google's API data terms apply. The API key stays on the private server.</p><label class="observation"><input type="checkbox" class="checkbox" data-ai-pref="enabled" ${p.enabled?'checked':''}> Automatic AI insights</label><label class="observation"><input type="checkbox" class="checkbox" data-ai-pref="notes" ${p.notes?'checked':''}> Include time tracker and journal text</label>`;
+ return `<h3 class="section-divider">AI insights</h3><p class="modal-note">Weekly, monthly and yearly reports use Gemini. When enabled, relevant logs are sent to Google when you open AI Insights. Google's API data terms apply. The API key stays on the private server.</p><label class="observation"><input type="checkbox" class="checkbox" data-ai-pref="enabled" ${p.enabled?'checked':''}> Enable AI insights</label><label class="observation"><input type="checkbox" class="checkbox" data-ai-pref="notes" ${p.notes?'checked':''}> Include time tracker and journal text</label>`;
 }
 dialog.addEventListener('change',event=>{
  const field=event.target.closest('[data-ai-pref]');if(!field)return;
@@ -1175,15 +1175,30 @@ dialog.addEventListener('change',event=>{
  aiRequest?.controller.abort();aiRequest=null;aiFailures.clear();aiViewKey='';queueAI();
 });
 function aiPeriod(){
- if(page!=='insights'||!['Monthly','Yearly'].includes(insightsTab))return null;
- const yearly=insightsTab==='Yearly',period=yearly?yearKey(selected):monthKey(selected);
+ if(page!=='insights'||!['Weekly','Monthly','Yearly'].includes(insightsTab))return null;
+ const yearly=insightsTab==='Yearly',weekly=insightsTab==='Weekly';
  const dates=insightDates(),through=dates.filter(d=>d<=today());
- return {yearly,period,start:dates[0],end:through.at(-1)??'',dates:through};
+ const period=yearly?yearKey(selected):weekly?dates[0]:monthKey(selected);
+ return {yearly,weekly,period,start:dates[0],end:through.at(-1)??'',dates:through,label:yearly?period:weekly?shortDate(dates[0])+' – '+shortDate(dates.at(-1)):fullMonth()};
 }
 function aiCard(){
  const p=aiPeriod();if(!p)return '';
- return `<section class="card panel ai-insights" aria-label="AI insights"><div class="ai-title">${iconBox('spark','lavender')}<div><h2>AI ${p.yearly?'Yearly':'Monthly'} Insights</h2><p>Powered by Gemini · ${esc(p.yearly?p.period:fullMonth())}</p></div></div><div data-ai-report role="status" aria-live="polite"><p class="empty">Checking for your summary…</p></div></section>`;
+ return `<div class="ai-launch">${button('AI Insights','open-ai-insights','spark','button secondary','aria-haspopup="dialog"')}</div>`;
 }
+function aiDialogActive(){return dialog.open&&!!dialog.querySelector('[data-ai-report]');}
+function openAIInsights(){
+ const p=aiPeriod();if(!p)return;
+ aiOpen.clear();aiViewKey='';
+ openDialog('AI '+insightsTab+' Insights',`<div class="ai-modal"><p class="ai-modal-meta">Powered by Gemini · ${esc(p.label)}</p><div data-ai-report role="status" aria-live="polite"><p class="empty">Checking for your summary…</p></div></div>`);
+ dialog.classList.add('ai-dialog');
+ dialog.scrollTop=0;
+ queueAI(0);
+}
+dialog.addEventListener('close',()=>{
+ if(dialog.open||!dialog.classList.contains('ai-dialog'))return;
+ dialog.classList.remove('ai-dialog');clearTimeout(aiTimer);
+ aiRequest?.controller.abort();aiRequest=null;aiViewKey='';aiOpen.clear();
+});
 function aiPayload(p,prefs){
  let clipped=0;const limit=p.yearly?700:2400;
  const text=(v,max=limit)=>{if(typeof v!=='string')return v;if(v.length>max){clipped++;return v.slice(0,max)+' [truncated]';}return v;};
@@ -1212,29 +1227,29 @@ function aiPayload(p,prefs){
   }
  }
  const annualGoals=data.goals.filter(g=>g.year===p.period.slice(0,4)).map(g=>({name:text(g.name,300),description:text(g.description,500),currentDone:!!g.done,completedOn:g.completedOn??null,steps:g.steps.map(step=>({name:text(step.name,300),due:step.due,currentDone:!!step.done}))}));
- const current=p.period===(p.yearly?yearKey(today()):monthKey(today()));
+ const current=p.period===(p.yearly?yearKey(today()):p.weekly?weekOf(today())[0]:monthKey(today()));
  const ongoing=prefs.notes&&current?text(ongoingNotesValue(),4000):'';
  return {period:p.period,through:p.end,coverage:{daysWithRecords:byDay.length,elapsedDays:dates.length,journalIncluded:prefs.notes,ongoingNotesAreUndated:true,truncatedFields:clipped},monthlyMetrics:groups,days:byDay,goals,annualGoals,...(ongoing?{currentOngoingNotes:ongoing}:{})};
 }
 const aiDigest=async value=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value))),x=>x.toString(16).padStart(2,'0')).join('');
 function aiPaint(report,message){
- const target=content.querySelector('[data-ai-report]');if(!target)return;
+ const target=aiDialogActive()?dialog.querySelector('[data-ai-report]'):null;if(!target)return;
  if(!report){target.innerHTML=`<p class="empty">${esc(message)}</p>`;return;}
- target.innerHTML=`<h3 class="ai-summary-heading">Your ${insightsTab==='Yearly'?'year':'month'} in review</h3><div class="ai-prose">${esc(report.summary)}</div><div class="ai-details">${aiSections.map(([id,label,glyph])=>`<details data-ai-section="${id}" ${aiOpen.has(id)?'open':''}><summary>${icon(glyph,17)}<span>${label==='Recommendations'?'Recommendations for next '+(insightsTab==='Yearly'?'year':'month'):label}</span>${icon('down',16)}</summary><div class="ai-prose">${esc(report[id])}</div></details>`).join('')}</div><p class="ai-status">${esc(message)}</p>`;
+ target.innerHTML=`<h3 class="ai-summary-heading">Your ${insightsTab==='Yearly'?'year':insightsTab==='Weekly'?'week':'month'} in review</h3><div class="ai-prose">${esc(report.summary)}</div><div class="ai-details">${aiSections.map(([id,label,glyph])=>`<details data-ai-section="${id}" ${aiOpen.has(id)?'open':''}><summary>${icon(glyph,17)}<span>${label==='Recommendations'?'Recommendations for next '+(insightsTab==='Yearly'?'year':insightsTab==='Weekly'?'week':'month'):label}</span>${icon('down',16)}</summary><div class="ai-prose">${esc(report[id])}</div></details>`).join('')}</div><p class="ai-status">${esc(message)}</p>`;
 }
-content.addEventListener('toggle',event=>{const id=event.target.dataset?.aiSection;if(id){if(event.target.open)aiOpen.add(id);else aiOpen.delete(id);}},true);
-function queueAI(delay=250){clearTimeout(aiTimer);if(!aiPeriod()){aiRequest?.controller.abort();aiRequest=null;return;}aiTimer=setTimeout(()=>void refreshAI(),delay);}
+dialog.addEventListener('toggle',event=>{const id=event.target.dataset?.aiSection;if(id){if(event.target.open)aiOpen.add(id);else aiOpen.delete(id);}},true);
+function queueAI(delay=250){clearTimeout(aiTimer);if(!aiPeriod()||!aiDialogActive()){aiRequest?.controller.abort();aiRequest=null;return;}aiTimer=setTimeout(()=>void refreshAI(),delay);}
 async function refreshAI(){
- const p=aiPeriod(),target=content.querySelector('[data-ai-report]');if(!p||!target)return;
+ const p=aiPeriod(),target=aiDialogActive()?dialog.querySelector('[data-ai-report]'):null;if(!p||!target)return;
  const prefs=aiPrefs(),token=workspaceSession();
- if(!prefs.enabled){aiPaint(null,'Automatic AI insights are off in Settings.');return;}
+ if(!prefs.enabled){aiPaint(null,'AI insights are off in Settings.');return;}
  if(!token){aiPaint(null,'Link this device to PowerNet to enable private AI insights.');return;}
  if(!p.end){aiPaint(null,'This period has not started yet.');return;}
  const payload=aiPayload(p,prefs);
  if(!payload.days.length&&!payload.goals.length&&!payload.annualGoals.length&&!payload.currentOngoingNotes){aiPaint(null,'No records yet for this period. Your summary will appear automatically after you log activity.');return;}
  let digest,owner;const raw=JSON.stringify(payload);
  try{[digest,owner]=await Promise.all([aiDigest(raw),aiDigest(token)]);}catch{aiPaint(null,'AI insights require a secure browser connection.');return;}
- if(aiPeriod()?.period!==p.period||workspaceSession()!==token||JSON.stringify(aiPrefs())!==JSON.stringify(prefs))return;
+ if(!aiDialogActive()||aiPeriod()?.period!==p.period||workspaceSession()!==token||JSON.stringify(aiPrefs())!==JSON.stringify(prefs))return;
  const key=owner+':'+p.period;
  if(aiViewKey!==key){aiViewKey=key;aiOpen.clear();}
  const cache=aiRead(aiCacheKey,{}),saved=cache[key],now=Date.now();
@@ -1281,8 +1296,7 @@ function insights() {
   const sleep=average(data,dates,'sleep');
   const water=average(data,dates,'water');
   const metrics=wellness.filter(([id])=>average(data,dates,id)!==null);
-  return `${pageIntro('Insights',period,actions)}${tabstrip(['Weekly','Monthly','Yearly'],insightsTab,'insights-tab','Insight periods')}
-    ${aiCard()}
+  return `${pageIntro('Insights',period,actions)}<div class="insight-tab-row">${tabstrip(['Weekly','Monthly','Yearly'],insightsTab,'insights-tab','Insight periods')}${aiCard()}</div>
     ${insightsTab==='Monthly'?`<section class="card panel">${section('Calendar','Choose a date to open its daily log.')}${calendar()}</section>`:''}
     ${insightsTab==='Yearly'?annual():`
       <div class="stat-grid">
@@ -1574,6 +1588,7 @@ document.addEventListener('click', event=>{
     case 'import-history': historicalImport(); break;
     case 'paste-history': navigator.clipboard.readText().then(value=>{const box=dialog.querySelector('#history-json');if(box)box.value=value;}).catch(()=>toast('Long-press the text box and choose Paste.')); break;
     case 'merge-history': mergeHistory(dialog.querySelector('#history-json')?.value??''); break;
+    case 'open-ai-insights': openAIInsights(); break;
     case 'close-dialog': dialog.close(); break;
     case 'manage-habits': manageHabits(); break;
     case 'add-habit': case 'edit-habit': editHabit(value); break;

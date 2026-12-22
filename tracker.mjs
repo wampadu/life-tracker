@@ -1159,7 +1159,7 @@ function annual() {
 }
 
 const aiEndpoint='https://life-tracker-insights.wendyampadu.workers.dev/insights';
-const aiCacheKey='life-tracker-ai-cache-v1',aiPrefsKey='life-tracker-ai-prefs-v1';
+const aiCacheKey='life-tracker-ai-cache-v3',aiPrefsKey='life-tracker-ai-prefs-v1';
 const aiSections=[['achievements','Achievements','gift'],['time','Time utilization','calendar'],['journal','Journal reflections','book'],['habits','Habits and wellness trends','activity'],['goals','Goal progress','target'],['improvement','Areas for improvement','spark'],['recommendations','Recommendations','check']];
 let aiTimer=0,aiRequest=null,aiViewKey='',aiOpen=new Set(),aiFailures=new Map();
 const aiRead=(key,fallback)=>{try{return JSON.parse(localStorage.getItem(key)||'null')??fallback;}catch{return fallback;}};
@@ -1199,56 +1199,6 @@ dialog.addEventListener('close',()=>{
  dialog.classList.remove('ai-dialog');clearTimeout(aiTimer);
  aiRequest?.controller.abort();aiRequest=null;aiViewKey='';aiOpen.clear();
 });
-// Compute evidence before asking Gemini to interpret it; never treat missing logs as zero.
-const aiRound=n=>Math.round(n*10)/10;
-function aiStatistics(dates){
- const rows=dates.map(date=>({date,day:entry(data,date),progress:dailyProgress(data,date),active:activeHabits(data,date)}));
- const logged=rows.filter(r=>r.progress.logged);
- const habits=data.habits.map(h=>{
-  const eligible=logged.filter(r=>r.active.includes(h));
-  const completed=eligible.filter(r=>r.day.habits?.[h.id]===true).length;
-  return {name:h.name,completed,eligibleLoggedDays:eligible.length,completionPercent:eligible.length?aiRound(100*completed/eligible.length):null};
- }).filter(h=>h.eligibleLoggedDays);
- const metrics=wellness.flatMap(([id,label,,,,unit])=>{
-  const values=rows.map(r=>r.day.wellness?.[id]).filter(Number.isFinite);
-  if(!values.length)return [];
-  return [{id,label,unit:unit||'rating',observations:values.length,mean:aiRound(values.reduce((a,b)=>a+b,0)/values.length),min:Math.min(...values),max:Math.max(...values)}];
- });
- const meals=mealReview(data,dates),progress=periodProgress(data,dates);
- return {start:dates[0]??null,end:dates.at(-1)??null,elapsedDays:dates.length,habitLoggedDays:progress.days,habitChecks:progress.done,eligibleHabitChecks:progress.total,habitCompletionPercent:progress.total?aiRound(100*progress.done/progress.total):null,habits,metrics,meals:{eaten:meals.eaten,skipped:meals.skipped,unknown:meals.unknown,daysWithFood:meals.daysWithFood},journalDays:rows.filter(r=>hasJournal(r.day)).length};
-}
-function aiPreviousDates(p){
- let dates;
- if(p.weekly)dates=weekOf(shift(p.start,-7));
- else if(p.yearly){const y=String(Number(p.period)-1);dates=months.flatMap((_,i)=>daysOfMonth(y+'-'+String(i+1).padStart(2,'0')));}
- else {const d=dateAt(p.start),previous=new Date(d.getFullYear(),d.getMonth()-1,1,12);dates=daysOfMonth(monthKey(key(previous)));}
- return dates.slice(0,p.dates.length);
-}
-function aiCompare(p){
- const current=aiStatistics(p.dates),previous=aiStatistics(aiPreviousDates(p));
- const comparable=(a,b)=>Number.isFinite(a)&&Number.isFinite(b);
- const habitChanges=current.habits.flatMap(h=>{const old=previous.habits.find(x=>x.name===h.name);return old?[{name:h.name,currentPercent:h.completionPercent,previousPercent:old.completionPercent,currentLogged:h.eligibleLoggedDays,previousLogged:old.eligibleLoggedDays,changePercentagePoints:aiRound(h.completionPercent-old.completionPercent)}]:[];});
- const metricChanges=current.metrics.flatMap(m=>{const old=previous.metrics.find(x=>x.id===m.id);return old?[{id:m.id,label:m.label,unit:m.unit,currentMean:m.mean,previousMean:old.mean,currentN:m.observations,previousN:old.observations,change:aiRound(m.mean-old.mean)}]:[];});
- const buckets=new Map();
- for(const date of p.dates){const group=p.yearly?monthKey(date):p.weekly?date:weekOf(date)[0];if(!buckets.has(group))buckets.set(group,[]);buckets.get(group).push(date);}
- const trend=[...buckets].map(([period,dates])=>{const x=aiStatistics(dates);return {period,start:x.start,end:x.end,elapsedDays:x.elapsedDays,habitLoggedDays:x.habitLoggedDays,habitCompletionPercent:x.habitCompletionPercent,metrics:x.metrics.map(({id,mean,observations})=>({id,mean,observations})),meals:x.meals};});
- const weekdayPatterns=p.weekly?[]:Array.from({length:7},(_,i)=>{
-  const dates=p.dates.filter(d=>(dateAt(d).getDay()+6)%7===i),x=periodProgress(data,dates);
-  return {weekday:['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'][i],loggedDays:x.days,eligibleHabitChecks:x.total,habitCompletionPercent:x.total?aiRound(100*x.done/x.total):null};
- });
- const associations=[];
- for(const target of ['energy','mood','focus','productivity','stress']){
-  const pairs=p.dates.map(d=>entry(data,d).wellness??{}).filter(r=>Number.isFinite(r.sleep)&&Number.isFinite(r[target]));
-  if(pairs.length<8)continue;
-  const sleeps=pairs.map(r=>r.sleep).sort((a,b)=>a-b),mid=Math.floor(sleeps.length/2),median=sleeps.length%2?sleeps[mid]:(sleeps[mid-1]+sleeps[mid])/2;
-  const low=pairs.filter(r=>r.sleep<median),high=pairs.filter(r=>r.sleep>=median);
-  if(low.length<4||high.length<4)continue;
-  const mean=a=>aiRound(a.reduce((sum,r)=>sum+r[target],0)/a.length);
-  associations.push({metric:target,medianSleepHours:median,belowMedianN:low.length,atOrAboveMedianN:high.length,belowMedianMean:mean(low),atOrAboveMedianMean:mean(high),difference:aiRound(mean(high)-mean(low)),interpretation:'same-day observational comparison, not causal'});
- }
- return {current,previous,comparisonBasis:'Previous matching period, capped at the same number of elapsed days. Logged samples may differ. Prior period contains aggregate statistics only.',habitChangePercentagePoints:comparable(current.habitCompletionPercent,previous.habitCompletionPercent)?aiRound(current.habitCompletionPercent-previous.habitCompletionPercent):null,habitChanges,metricChanges,trend,weekdayPatterns,sleepAssociations:associations};
-}
-
 function aiPayload(p,prefs){
  let clipped=0;const limit=p.yearly?700:2400;
  const text=(v,max=limit)=>{if(typeof v!=='string')return v;if(v.length>max){clipped++;return v.slice(0,max)+' [truncated]';}return v;};
@@ -1260,7 +1210,7 @@ function aiPayload(p,prefs){
   const progress=dailyProgress(data,date);if(progress.logged)d.habits=Object.fromEntries(activeHabits(data,date).map(h=>[h.name,log.habits?.[h.id]===true]));
   for(const k of ['wellness','nutrition','observations','cycle','custom']){const source=fields(log[k]);if(k==='custom'){for(const id of Object.keys(source)){const field=getLayout().fields.find(f=>f.id===id);if(field?.section==='journal'&&!prefs.notes)delete source[id];else if(field){source[field.name]=source[id];if(field.name!==id)delete source[id];}}}if(Object.keys(source).length)d[k]=source;}
   if(prefs.notes){const notes=fields(log.journal);if(Object.keys(notes).length)d.journal=notes;}
-  const meals=fitnessMealEntries(log.fitnessMeals)??[];if(meals.length)d.fitnessMeals=meals.map(x=>({name:text(x.name,180),slot:mealSlot(x.type),portion:text(x.portion,100)}));
+  const meals=fitnessMealEntries(log.fitnessMeals)??[];if(meals.length)d.fitnessMeals=meals.map(x=>({name:text(x.name,180),slot:x.slot,portion:text(x.portion,100),calories:x.calories,protein:x.protein,carbs:x.carbs,fat:x.fat}));
   if(Object.keys(d).length>1)byDay.push(d);
  }
  const groups=[...new Set(dates.map(monthKey))].map(month=>{const ds=dates.filter(d=>monthKey(d)===month),h=periodProgress(data,ds);return {month,habitProgress:h,habits:data.habits.map(habit=>{const eligible=ds.filter(d=>dailyProgress(data,d).logged&&activeHabits(data,d).includes(habit));return {name:habit.name,completed:eligible.filter(d=>entry(data,d).habits?.[habit.id]===true).length,logged:eligible.length};}).filter(h=>h.logged),wellness:Object.fromEntries(wellness.map(([id,label])=>[label,average(data,ds,id)]).filter(([,v])=>v!==null)),meals:(()=>{const m=mealReview(data,ds);return {eaten:m.eaten,skipped:m.skipped,unknown:m.unknown,daysWithFood:m.daysWithFood};})()};});
@@ -1276,10 +1226,10 @@ function aiPayload(p,prefs){
    goals.push({period:key,name:text(taskDisplayName(item,key),300),parent:linked?text(linkedGoalName(item,key),300):undefined,completedOn:completed,completedByEnd:!!completed&&completed<=p.end,currentDone:!!item.done,workedOn:worked});
   }
  }
- const annualGoals=data.goals.filter(g=>g.year===p.period.slice(0,4)||g.year===p.end.slice(0,4)).map(g=>({name:text(g.name,300),description:text(g.description,500),currentDone:!!g.done,completedOn:g.completedOn??null,steps:g.steps.map(step=>({name:text(step.name,300),due:step.due,currentDone:!!step.done}))}));
+ const annualGoals=data.goals.filter(g=>g.year===p.period.slice(0,4)).map(g=>({name:text(g.name,300),description:text(g.description,500),currentDone:!!g.done,completedOn:g.completedOn??null,steps:g.steps.map(step=>({name:text(step.name,300),due:step.due,currentDone:!!step.done}))}));
  const current=p.period===(p.yearly?yearKey(today()):p.weekly?weekOf(today())[0]:monthKey(today()));
  const ongoing=prefs.notes&&current?text(ongoingNotesValue(),4000):'';
- return {reportVersion:2,period:p.period,through:p.end,analysis:aiCompare(p),coverage:{daysWithRecords:byDay.length,elapsedDays:dates.length,journalIncluded:prefs.notes,ongoingNotesAreUndated:true,truncatedFields:clipped},monthlyMetrics:groups,days:byDay,goals,annualGoals,...(ongoing?{currentOngoingNotes:ongoing}:{})};
+ return {period:p.period,through:p.end,coverage:{daysWithRecords:byDay.length,elapsedDays:dates.length,journalIncluded:prefs.notes,ongoingNotesAreUndated:true,truncatedFields:clipped},monthlyMetrics:groups,days:byDay,goals,annualGoals,...(ongoing?{currentOngoingNotes:ongoing}:{})};
 }
 const aiDigest=async value=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value))),x=>x.toString(16).padStart(2,'0')).join('');
 function aiPaint(report,message){
@@ -1305,7 +1255,7 @@ async function refreshAI(){
  const cache=aiRead(aiCacheKey,{}),saved=cache[key],now=Date.now();
  const message=saved?'Updated '+new Date(saved.at).toLocaleString('en-CA'):'';
  if(saved?.digest===digest){aiPaint(saved.report,message);return;}
- if(saved?.reportVersion===2&&now-saved.at<900000){aiPaint(saved.report,message+' · New records will be included in the next automatic update.');queueAI(900000-(now-saved.at)+1000);return;}
+ if(saved&&now-saved.at<900000){aiPaint(saved.report,message+' · New records will be included in the next automatic update.');queueAI(900000-(now-saved.at)+1000);return;}
  if(aiRequest?.key===key&&aiRequest.digest===digest){if(saved)aiPaint(saved.report,message+' · Updating…');else aiPaint(null,'Gemini is preparing your summary…');return;}
  if((aiFailures.get(key)||0)>now){aiPaint(saved?.report,saved?message+' · Update temporarily unavailable.':'AI insights are not available yet. Check the private Gemini connection.');return;}
  aiRequest?.controller.abort();const request={key,digest,controller:new AbortController()};aiRequest=request;
@@ -1318,7 +1268,7 @@ async function refreshAI(){
   const result=await response.json(),report=result.report;
   if(!report||!['summary',...aiSections.map(x=>x[0])].every(k=>typeof report[k]==='string'&&report[k].length>0&&report[k].length<=18000))throw Error('Invalid summary');
   if(aiRequest!==request||workspaceSession()!==token||JSON.stringify(aiPrefs())!==JSON.stringify(prefs))return;
-  const next=aiRead(aiCacheKey,{});next[key]={digest,report,reportVersion:2,at:Date.now()};
+  const next=aiRead(aiCacheKey,{});next[key]={digest,report,at:Date.now()};
   const entries=Object.entries(next).sort((a,b)=>b[1].at-a[1].at).slice(0,24);try{localStorage.setItem(aiCacheKey,JSON.stringify(Object.fromEntries(entries)));}catch{}
   if(aiPeriod()?.period===p.period)aiPaint(report,'Updated '+new Date().toLocaleString('en-CA')+(payload.coverage.truncatedFields?' · Some long notes were shortened for analysis.':''));
  }catch(error){

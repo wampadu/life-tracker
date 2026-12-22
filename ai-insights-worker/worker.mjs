@@ -28,9 +28,23 @@ export default {async fetch(request,env){
   let data;try{data=JSON.parse(new TextDecoder().decode(all));}catch{return json({error:'Invalid data'},400);}
   if(!/^\d{4}(-\d{2})?$/.test(data?.period)||!Array.isArray(data.days)||!Array.isArray(data.goals)||!data.coverage)return json({error:'Invalid report period'},400);
   const model=env.GEMINI_MODEL.replace(/^models\//,'');if(!/^gemini-[a-z0-9.-]+$/.test(model))return json({error:'Model not configured'},503);
-  let response;try{response=await fetch(GOOGLE+'/models/'+model+':generateContent',{method:'POST',headers:{'x-goog-api-key':env.GEMINI_API_KEY.trim(),'Content-Type':'application/json'},body:JSON.stringify({systemInstruction:{parts:[{text:prompt}]},contents:[{role:'user',parts:[{text:JSON.stringify(data)}]}],generationConfig:{responseMimeType:'application/json',maxOutputTokens:4096,thinkingConfig:{thinkingLevel:'MINIMAL'}}}),signal:AbortSignal.timeout(80000),redirect:'manual'});}catch(e){return json({error:e?.name==='TimeoutError'||e?.name==='AbortError'?'Gemini request timed out':'Gemini network request failed'},502);}
-  if(response.status>=300&&response.status<400){await response.body?.cancel();return json({error:'Unexpected Gemini redirect'},502);}
-  if(!response.ok){await response.body?.cancel();return json({error:response.status===429?'Gemini quota or rate limit reached':response.status===400||response.status===401||response.status===403?'Gemini API key or project rejected':response.status===404?'Gemini model unavailable':'Gemini request failed'},response.status===429?429:502);}
+  let response,providerCode='';
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),75000);
+  try{
+   for(let attempt=0;attempt<2;attempt++){
+    response=await fetch(GOOGLE+'/models/'+model+':generateContent',{method:'POST',headers:{'x-goog-api-key':env.GEMINI_API_KEY.trim(),'Content-Type':'application/json'},body:JSON.stringify({systemInstruction:{parts:[{text:prompt}]},contents:[{role:'user',parts:[{text:JSON.stringify(data)}]}],generationConfig:{responseMimeType:'application/json',maxOutputTokens:4096,thinkingConfig:{thinkingLevel:'MINIMAL'}}}),signal:controller.signal,redirect:'manual'});
+    if(response.ok)break;
+    const err=await response.json().catch(()=>null);
+    providerCode=/^[A-Z_]{1,50}$/.test(err?.error?.status??'')?err.error.status:'';
+    if(attempt===0&&[500,502,503,504].includes(response.status)){await new Promise(resolve=>setTimeout(resolve,1500));continue;}
+    break;
+   }
+   if(!response.ok){
+    const status=response.status,reason=status===429?'Gemini quota or rate limit reached':status===400||status===401||status===403?'Gemini API key, project or request rejected':status===404?'Gemini model unavailable':status>=300&&status<400?'Unexpected Gemini redirect':'Gemini request failed';
+    return json({error:reason+' (HTTP '+status+(providerCode?' '+providerCode:'')+')'},status===429?429:502);
+   }
+  }catch(e){return json({error:controller.signal.aborted?'Gemini request timed out':'Gemini network request failed'},502);}
+  finally{clearTimeout(timer);}
   const result=await response.json(),candidate=result.candidates?.[0];
   const raw=candidate?.content?.parts?.filter(p=>!p.thought).map(p=>p.text??'').join('')??'';
   let report;try{report=JSON.parse(raw.replace(/^\s*```(?:json)?\s*/i,'').replace(/\s*```\s*$/,''));}catch{return json({error:'Invalid Gemini response'},502);}

@@ -1159,7 +1159,7 @@ function annual() {
 }
 
 const aiEndpoint='https://life-tracker-insights.wendyampadu.workers.dev/insights';
-const aiCacheKey='life-tracker-ai-cache-v3',aiPrefsKey='life-tracker-ai-prefs-v1';
+const aiCacheKey='life-tracker-ai-cache-v4',aiPrefsKey='life-tracker-ai-prefs-v1';
 const aiSections=[['achievements','Achievements','gift'],['time','Time utilization','calendar'],['journal','Journal reflections','book'],['habits','Habits and wellness trends','activity'],['goals','Goal progress','target'],['improvement','Areas for improvement','spark'],['recommendations','Recommendations','check']];
 let aiTimer=0,aiRequest=null,aiViewKey='',aiOpen=new Set(),aiFailures=new Map();
 const aiRead=(key,fallback)=>{try{return JSON.parse(localStorage.getItem(key)||'null')??fallback;}catch{return fallback;}};
@@ -1232,10 +1232,40 @@ function aiPayload(p,prefs){
  return {period:p.period,through:p.end,coverage:{daysWithRecords:byDay.length,elapsedDays:dates.length,journalIncluded:prefs.notes,ongoingNotesAreUndated:true,truncatedFields:clipped},monthlyMetrics:groups,days:byDay,goals,annualGoals,...(ongoing?{currentOngoingNotes:ongoing}:{})};
 }
 const aiDigest=async value=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value))),x=>x.toString(16).padStart(2,'0')).join('');
+// Render only a small, escaped text-formatting subset. Model output is never trusted HTML.
+function aiInline(value){
+ return String(value).split(/(\*\*[^*\n]+\*\*)/g).map(part=>part.startsWith('**')&&part.endsWith('**')?'<strong>'+esc(part.slice(2,-2))+'</strong>':esc(part)).join('');
+}
+function aiTextLine(value){
+ const line=value.trim();
+ const labeled=line.match(/^\*\*([^*\n]{1,100}):\*\*\s*(.*)$/)||line.match(/^\*\*([^*\n]{1,100})\*\*\s*:\s*(.*)$/);
+ if(labeled)return '<strong>'+esc(labeled[1].replace(/:$/,''))+':</strong>'+(labeled[2]?' '+aiInline(labeled[2]):'');
+ const plain=line.match(/^([^:\n]{1,65}):(?:\s+|$)(.*)$/);
+ if(plain&&!/[.!?]/.test(plain[1])&&plain[1].split(/\s+/).length<=9)return '<strong>'+esc(plain[1])+':</strong>'+(plain[2]?' '+aiInline(plain[2]):'');
+ return aiInline(line);
+}
+function aiFormat(value){
+ const blocks=[];let items=[],paragraph=[];
+ const flushList=()=>{if(items.length){blocks.push('<ul class="ai-bullets">'+items.map(x=>'<li>'+aiTextLine(x)+'</li>').join('')+'</ul>');items=[];}};
+ const flushParagraph=()=>{if(paragraph.length){blocks.push('<p>'+paragraph.map(aiTextLine).join(' ')+'</p>');paragraph=[];}};
+ for(const raw of String(value??'').split(/\r?\n/)){
+  const line=raw.trim();
+  if(!line){flushList();flushParagraph();continue;}
+  const bullet=line.match(/^(?:[-*•]\s+|\d+[.)]\s+)(.+)$/);
+  if(bullet){flushParagraph();items.push(bullet[1]);continue;}
+  const heading=line.match(/^(?:#{1,6}\s+(.+)|\*\*([^*]+)\*\*\s*:?)$/);
+  if(heading){flushList();flushParagraph();const title=(heading[1]||heading[2]).replace(/:$/,'');blocks.push('<p class="ai-subheading"><strong>'+esc(title)+':</strong></p>');continue;}
+  flushList();
+  if(/^(?:\*\*[^*]+(?::\*\*|\*\*:)|[^:\n]{1,65}:\s)/.test(line)){flushParagraph();blocks.push('<p>'+aiTextLine(line)+'</p>');}
+  else paragraph.push(line);
+ }
+ flushList();flushParagraph();return blocks.join('');
+}
+
 function aiPaint(report,message){
  const target=aiDialogActive()?dialog.querySelector('[data-ai-report]'):null;if(!target)return;
  if(!report){target.innerHTML=`<p class="empty">${esc(message)}</p>`;return;}
- target.innerHTML=`<h3 class="ai-summary-heading">Your ${insightsTab==='Yearly'?'year':insightsTab==='Weekly'?'week':'month'} in review</h3><div class="ai-prose">${esc(report.summary)}</div><div class="ai-details">${aiSections.map(([id,label,glyph])=>`<details data-ai-section="${id}" ${aiOpen.has(id)?'open':''}><summary>${icon(glyph,17)}<span>${label==='Recommendations'?'Recommendations for next '+(insightsTab==='Yearly'?'year':insightsTab==='Weekly'?'week':'month'):label}</span>${icon('down',16)}</summary><div class="ai-prose">${esc(report[id])}</div></details>`).join('')}</div><p class="ai-status">${esc(message)}</p>`;
+ target.innerHTML=`<h3 class="ai-summary-heading">Your ${insightsTab==='Yearly'?'year':insightsTab==='Weekly'?'week':'month'} in review</h3><div class="ai-prose">${aiFormat(report.summary)}</div><div class="ai-details">${aiSections.map(([id,label,glyph])=>`<details data-ai-section="${id}" ${aiOpen.has(id)?'open':''}><summary>${icon(glyph,17)}<span>${label==='Recommendations'?'Recommendations for next '+(insightsTab==='Yearly'?'year':insightsTab==='Weekly'?'week':'month'):label}</span>${icon('down',16)}</summary><div class="ai-prose">${aiFormat(report[id])}</div></details>`).join('')}</div><p class="ai-status">${esc(message)}</p>`;
 }
 dialog.addEventListener('toggle',event=>{const id=event.target.dataset?.aiSection;if(id){if(event.target.open)aiOpen.add(id);else aiOpen.delete(id);}},true);
 function queueAI(delay=250){clearTimeout(aiTimer);if(!aiPeriod()||!aiDialogActive()){aiRequest?.controller.abort();aiRequest=null;return;}aiTimer=setTimeout(()=>void refreshAI(),delay);}

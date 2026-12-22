@@ -960,24 +960,29 @@ function dailyGoalRows(date){
     });
   });
 }
+const goalPriorities=['High','Normal','Low'];
+function goalPriority(item){return goalPriorities.includes(item?.priority)?item.priority:'Normal';}
+function priorityRank(item){return goalPriorities.indexOf(goalPriority(item));}
+function orderGoalRows(rows){return [...rows].sort((a,b)=>Number(linkedWork(a.item,a.key))-Number(linkedWork(b.item,b.key))||priorityRank(a.item)-priorityRank(b.item));}
+function priorityLabel(item){const priority=goalPriority(item);return priority==='Normal'?'':`<small class="goal-priority goal-priority-${priority.toLowerCase()}">${priority} priority</small>`;}
 function taskCard(listKey,title,glyph,tone,otherLists=[]) {
   const keys=[...otherLists,listKey];
-  const list=listKey.startsWith('day:')?dailyGoalRows(listKey.slice(4)):periodGoalRows(listKey);
+  const list=orderGoalRows(listKey.startsWith('day:')?dailyGoalRows(listKey.slice(4)):periodGoalRows(listKey));
   const count=list.filter(({item})=>item.done).length;
   const hasLinked=list.some(({item,key})=>linkedWork(item,key));
   const worked=list.filter(({item,key})=>linkedWork(item,key)&&workedOn(item,selected)).length;
   return `<article class="card panel goal-card"><div class="goal-card-top">${iconBox(glyph,tone)}<div><h2>${title}</h2><p>${hasLinked?worked+' worked on '+esc(shortDate(selected))+' · ':''}${count} of ${list.length} complete</p></div></div>
   ${progress(list.length?Math.round(count/list.length*100):0)}
-  ${list.length?`<div class="task-list">${list.map(({item,key,carried})=>`<div class="task-row"><label><input type="checkbox" class="checkbox" data-task="${esc(item.id)}" data-list="${esc(key)}" ${goalRowChecked(item,key)?'checked':''} ${linkedWork(item,key)&&(item.done||item.finalized)?'disabled':''} aria-label="${esc((linkedWork(item,key)?'Worked on '+shortDate(selected)+': ':'Complete ')+taskDisplayName(item,key))}"><span>${esc(taskDisplayName(item,key))}${goalWorkLabel(item,key)}${carried?'<small>Carried forward</small>':''}${parentName(item,key)?`<small>${parentName(item,key)===taskDisplayName(item,key)?'Linked to '+(goalParentLabels[key.split(':')[0]]+' goal'):'↳ '+esc(parentName(item,key))}</small>`:''}${key.startsWith('quarter:')&&monthlyChildren(item).length?`<small>${monthlyChildren(item).filter(x=>x.item.done).length}/${monthlyChildren(item).length} monthly goals complete</small>`:''}</span></label>${round('Edit '+taskDisplayName(item,key),'edit-task','edit','data-list="'+esc(key)+'" data-value="'+esc(item.id)+'"')}</div>`).join('')}</div>`:'<p class="empty">No goals added yet.</p>'}
+  ${list.length?`<div class="task-list">${list.map(({item,key,carried})=>`<div class="task-row"><label><input type="checkbox" class="checkbox" data-task="${esc(item.id)}" data-list="${esc(key)}" ${goalRowChecked(item,key)?'checked':''} ${linkedWork(item,key)&&(item.done||item.finalized)?'disabled':''} aria-label="${esc((linkedWork(item,key)?'Worked on '+shortDate(selected)+': ':'Complete ')+taskDisplayName(item,key))}"><span>${esc(taskDisplayName(item,key))}${priorityLabel(item)}${goalWorkLabel(item,key)}${carried?'<small>Carried forward</small>':''}${parentName(item,key)?`<small>${parentName(item,key)===taskDisplayName(item,key)?'Linked to '+(goalParentLabels[key.split(':')[0]]+' goal'):'↳ '+esc(parentName(item,key))}</small>`:''}${key.startsWith('quarter:')&&monthlyChildren(item).length?`<small>${monthlyChildren(item).filter(x=>x.item.done).length}/${monthlyChildren(item).length} monthly goals complete</small>`:''}</span></label>${round('Edit '+taskDisplayName(item,key),'edit-task','edit','data-list="'+esc(key)+'" data-value="'+esc(item.id)+'"')}</div>`).join('')}</div>`:'<p class="empty">No goals added yet.</p>'}
   ${button('Add goal','add-task','plus','button secondary','data-list="'+esc(listKey)+'"')}</article>`;
 }
 function annualGoalCard(goal,index) {
   const done=goal.steps.filter(item=>item.done).length;
-  const children=quarterlyChildren(goal);
+  const children=orderGoalRows(quarterlyChildren(goal));
   const rewardStatus=goal.steps.length>0 && done===goal.steps.length;
   return `<article class="card panel goal-card">
-  <div class="goal-card-top">${iconBox('target', ['green','peach','lavender','blue'][index%4])}<div><h2>${esc(goal.name)}</h2><p>${esc(goal.category)} · ${esc(goal.type)}</p></div>${round('Edit '+goal.name,'edit-goal','edit','data-value="'+esc(goal.id)+'"')}</div>
-  ${goal.description?`<p class="goal-description">${esc(goal.description)}</p>`:''}<label class="observation"><input type="checkbox" class="checkbox" data-annual-done="${esc(goal.id)}" ${goal.done?'checked':''}> Yearly goal completed</label>${progress(goal.done?100:children.length?Math.round(children.filter(x=>x.item.done).length/children.length*100):goal.steps.length?Math.round(done/goal.steps.length*100):0)}${children.length?`<div class="task-list"><p class="goal-meta">Quarterly goals · ${children.filter(x=>x.item.done).length} of ${children.length} complete</p>${children.map(({key,item})=>`<div class="task-row"><label><input type="checkbox" class="checkbox" data-task="${esc(item.id)}" data-list="${esc(key)}" ${goalRowChecked(item,key)?'checked':''} ${linkedWork(item,key)&&item.done?'disabled':''}><span>${esc(taskDisplayName(item,key))}${goalWorkLabel(item,key)}<small>Q${Number(key.split(':')[2])+1}</small></span></label></div>`).join('')}</div>`:''}
+  <div class="goal-card-top">${iconBox('target', ['green','peach','lavender','blue'][index%4])}<div><h2>${esc(goal.name)}</h2><p>${esc(goal.category)} · ${esc(goal.type)}</p>${priorityLabel(goal)}</div>${round('Edit '+goal.name,'edit-goal','edit','data-value="'+esc(goal.id)+'"')}</div>
+  ${goal.description?`<p class="goal-description">${esc(goal.description)}</p>`:''}<label class="observation"><input type="checkbox" class="checkbox" data-annual-done="${esc(goal.id)}" ${goal.done?'checked':''}> Yearly goal completed</label>${progress(goal.done?100:children.length?Math.round(children.filter(x=>x.item.done).length/children.length*100):goal.steps.length?Math.round(done/goal.steps.length*100):0)}${children.length?`<div class="task-list"><p class="goal-meta">Quarterly goals · ${children.filter(x=>x.item.done).length} of ${children.length} complete</p>${children.map(({key,item})=>`<div class="task-row"><label><input type="checkbox" class="checkbox" data-task="${esc(item.id)}" data-list="${esc(key)}" ${goalRowChecked(item,key)?'checked':''} ${linkedWork(item,key)&&item.done?'disabled':''}><span>${esc(taskDisplayName(item,key))}${priorityLabel(item)}${goalWorkLabel(item,key)}<small>Q${Number(key.split(':')[2])+1}</small></span></label></div>`).join('')}</div>`:''}
   <p class="goal-meta">${done} of ${goal.steps.length} steps complete</p>
   ${goal.steps.length?`<div class="task-list">${goal.steps.map(step=>`<div class="task-row"><label><input class="checkbox" type="checkbox" data-step="${esc(step.id)}" data-goal="${esc(goal.id)}" ${step.done?'checked':''}><span>${esc(step.name)}${step.due?`<small>${esc(shortDate(step.due))}</small>`:''}</span></label>${round('Edit '+step.name,'edit-step','edit','data-goal="'+esc(goal.id)+'" data-value="'+esc(step.id)+'"')}</div>`).join('')}</div>`:'<p class="empty">Add the steps you’ll take toward this goal.</p>'}
   ${goal.reward?`<div class="reward-note">${icon('gift',18)}<div><strong>${rewardStatus?'Reward earned':'Planned reward'}</strong><p>${esc(goal.reward)}</p></div></div>`:''}
@@ -986,7 +991,7 @@ function annualGoalCard(goal,index) {
 function goals() {
   const year=yearKey(selected);
   const days=weekOf(selected);
-  const annualGoals=data.goals.filter(goal=>goal.year===year);
+  const annualGoals=data.goals.filter(goal=>goal.year===year).sort((a,b)=>priorityRank(a)-priorityRank(b));
   let period=shortDate(days[0])+' – '+shortDate(days[6]);
   let cards=taskCard('week:'+days[0],'This week','calendar','green');
   let actions=`<div class="pager">${round('Previous week','shift-week','left','data-value="-7"')}${round('Next week','shift-week','right','data-value="7"')}</div>`;
@@ -1209,6 +1214,7 @@ function editHabit(id) {
 function editTask(listKey,id) {
   const item=data.tasks[listKey]?.find(task=>task.id===id);
   openDialog(item?'Edit goal':'Add a goal',`<input type="hidden" name="list" value="${esc(listKey)}"><input type="hidden" name="id" value="${esc(id)}">${field('Goal','name',item?taskDisplayName(item,listKey):'',{required:true,placeholder:'Write a goal you can check off.'})}
+    ${selectField('Priority','priority',goalPriorities,goalPriority(item))}
     ${taskParentOptions(listKey,item)}
     <div data-overall-setting hidden style="display:none"><hr class="section-divider"><label class="observation"><input class="checkbox" type="checkbox" name="completeOverall"> <strong>Complete overall goal</strong></label><p class="modal-note" data-overall-hint>Only use this when the goal is actually achieved.</p></div>
     ${item?.done&&linkedWork(item,listKey)?'<label class="observation"><input class="checkbox" type="checkbox" name="reopenGoal"> Reopen this goal only</label>':''}
@@ -1246,6 +1252,7 @@ function editAnnualGoal(id) {
   const goal=data.goals.find(item=>item.id===id);
   openDialog(goal?'Edit yearly goal':'New yearly goal',`<input type="hidden" name="id" value="${esc(id)}">
     ${field('Goal name','name',goal?.name,{required:true,placeholder:'What do you want to accomplish?'})}
+    ${selectField('Priority','priority',goalPriorities,goalPriority(goal))}
     <div class="fields">${selectField('Category','category',yearlyCategories,goal?.category)}${selectField('Goal type','type',['Short-term goal','Long-term goal'],goal?.type)}</div>
     ${field('Goal details','description',goal?.description,{textarea:true,placeholder:'Why does it matter?'})}
     ${field('Reward','reward',goal?.reward,{placeholder:'How will you celebrate?'})}
@@ -1587,7 +1594,7 @@ document.addEventListener('submit', event=>{
     case 'task-form': {
       const items=data.tasks[list] ??= [];
       const item=items.find(item=>item.id===id);
-      const values={name};
+      const values={name,priority:goalPriority(fields)};
       if(fields.parentId!==undefined){values.parentId=fields.parentId;values.useParentName=Boolean(fields.parentId&&fields.useParentName);}
       const target=item??{id:uid(),done:false};Object.assign(target,values);if(!item)items.push(target);
       if(fields.completeOverall&&goalParent(target,list))finishGoalChain(target,list);
@@ -1595,7 +1602,7 @@ document.addEventListener('submit', event=>{
       break;
     }
     case 'goal-form': {
-      const values={name,category:fields.category,type:fields.type,description:fields.description.trim(),reward:fields.reward.trim()};
+      const values={name,priority:goalPriority(fields),category:fields.category,type:fields.type,description:fields.description.trim(),reward:fields.reward.trim()};
       const item=data.goals.find(item=>item.id===id);
       if (item) Object.assign(item,values);
       else data.goals.push({id:uid(),year:yearKey(selected),steps:[],...values});

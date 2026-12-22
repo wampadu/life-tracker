@@ -1159,7 +1159,7 @@ function annual() {
 }
 
 const aiEndpoint='https://life-tracker-insights.wendyampadu.workers.dev/insights';
-const aiCacheKey='life-tracker-ai-cache-v4',aiPrefsKey='life-tracker-ai-prefs-v1';
+const aiCacheKey='life-tracker-ai-cache-v5',aiPrefsKey='life-tracker-ai-prefs-v1';
 const aiSections=[['achievements','Achievements','gift'],['time','Time utilization','calendar'],['journal','Journal reflections','book'],['habits','Habits and wellness trends','activity'],['goals','Goal progress','target'],['improvement','Areas for improvement','spark'],['recommendations','Recommendations','check']];
 let aiTimer=0,aiRequest=null,aiViewKey='',aiOpen=new Set(),aiFailures=new Map();
 const aiRead=(key,fallback)=>{try{return JSON.parse(localStorage.getItem(key)||'null')??fallback;}catch{return fallback;}};
@@ -1262,10 +1262,14 @@ function aiFormat(value){
  flushList();flushParagraph();return blocks.join('');
 }
 
+function aiOverview(value){
+ // The overview remains prose, even if an older or nonconforming response uses list markers.
+ return String(value??'').split(/\r?\n\s*\r?\n/).map(block=>block.split(/\r?\n/).map(line=>line.trim().replace(/^(?:[-*•]\s+|\d+[.)]\s+|#{1,6}\s+)/,'').replace(/\*\*([^*\n]+)\*\*/g,'$1')).filter(Boolean).join(' ')).filter(Boolean).map(p=>'<p>'+esc(p)+'</p>').join('');
+}
 function aiPaint(report,message){
  const target=aiDialogActive()?dialog.querySelector('[data-ai-report]'):null;if(!target)return;
  if(!report){target.innerHTML=`<p class="empty">${esc(message)}</p>`;return;}
- target.innerHTML=`<h3 class="ai-summary-heading">Your ${insightsTab==='Yearly'?'year':insightsTab==='Weekly'?'week':'month'} in review</h3><div class="ai-prose">${aiFormat(report.summary)}</div><div class="ai-details">${aiSections.map(([id,label,glyph])=>`<details data-ai-section="${id}" ${aiOpen.has(id)?'open':''}><summary>${icon(glyph,17)}<span>${label==='Recommendations'?'Recommendations for next '+(insightsTab==='Yearly'?'year':insightsTab==='Weekly'?'week':'month'):label}</span>${icon('down',16)}</summary><div class="ai-prose">${aiFormat(report[id])}</div></details>`).join('')}</div><p class="ai-status">${esc(message)}</p>`;
+ target.innerHTML=`<h3 class="ai-summary-heading">Your ${insightsTab==='Yearly'?'year':insightsTab==='Weekly'?'week':'month'} in review</h3><div class="ai-prose">${aiOverview(report.summary)}</div><div class="ai-details">${aiSections.map(([id,label,glyph])=>`<details data-ai-section="${id}" ${aiOpen.has(id)?'open':''}><summary>${icon(glyph,17)}<span>${label==='Recommendations'?'Recommendations for next '+(insightsTab==='Yearly'?'year':insightsTab==='Weekly'?'week':'month'):label}</span>${icon('down',16)}</summary><div class="ai-prose">${aiFormat(report[id])}</div></details>`).join('')}</div><p class="ai-status">${esc(message)}</p>`;
 }
 dialog.addEventListener('toggle',event=>{const id=event.target.dataset?.aiSection;if(id){if(event.target.open)aiOpen.add(id);else aiOpen.delete(id);}},true);
 function queueAI(delay=250){clearTimeout(aiTimer);if(!aiPeriod()||!aiDialogActive()){aiRequest?.controller.abort();aiRequest=null;return;}aiTimer=setTimeout(()=>void refreshAI(),delay);}

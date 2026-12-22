@@ -14,7 +14,10 @@ export default {async fetch(request,env){
   const token=request.headers.get('Authorization')||'';
   if(!/^Bearer [A-Za-z0-9_-]{43}$/.test(token))return json({error:'Sign in required'},401);
   if(!env.GEMINI_API_KEY||!env.GEMINI_MODEL)return json({error:'AI service not configured'},503);
-  let auth;try{auth=await env.WORKSPACE_AUTH.fetch(new Request(AUTH,{headers:{Authorization:token,Origin:ORIGIN},redirect:'error'}));}catch{return json({error:'Workspace authentication service unavailable'},503);}
+  let auth;const authOptions={method:'GET',headers:{Authorization:token,Origin:ORIGIN}};
+  try{auth=await env.WORKSPACE_AUTH.fetch(AUTH,authOptions);}
+  catch{try{auth=await fetch(AUTH,{...authOptions,redirect:'manual'});}catch{return json({error:'Workspace authentication service unavailable'},503);}}
+  // Never accept a redirect or an unauthenticated response. Both paths validate the same session.
   if(!auth.ok){await auth.body?.cancel();return json({error:'Session verification failed'},auth.status===401?401:503);}
   await auth.body?.cancel();
   if(env.AI_LIMITER&&!(await env.AI_LIMITER.limit({key:'life-tracker'})).success)return json({error:'Try again later'},429);

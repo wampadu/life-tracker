@@ -960,11 +960,80 @@ function dailyGoalRows(date){
     });
   });
 }
-const goalPriorities=['High','Normal','Low'];
-function goalPriority(item){return goalPriorities.includes(item?.priority)?item.priority:'Normal';}
-function priorityRank(item){return goalPriorities.indexOf(goalPriority(item));}
-function orderGoalRows(rows){return [...rows].sort((a,b)=>Number(linkedWork(a.item,a.key))-Number(linkedWork(b.item,b.key))||priorityRank(a.item)-priorityRank(b.item));}
-function priorityLabel(item){const priority=goalPriority(item);return priority==='Normal'?'':`<small class="goal-priority goal-priority-${priority.toLowerCase()}">${priority} priority</small>`;}
+// Manual order lives on the original goal records, including goals carried from earlier periods.
+const goalRank=item=>Number.isFinite(item.goalOrder)?item.goalOrder:Number.MAX_SAFE_INTEGER;
+function orderGoalRows(rows){return [...rows].sort((a,b)=>Number(linkedWork(a.item,a.key))-Number(linkedWork(b.item,b.key))||goalRank(a.item)-goalRank(b.item));}
+function goalDragHandle(name){return `<button type="button" class="goal-drag-handle" aria-label="Reorder ${esc(name)}" title="Drag to reorder; arrow keys also work" data-goal-drag><svg width="18" height="20" viewBox="0 0 18 20" fill="currentColor" aria-hidden="true"><circle cx="6" cy="4" r="1.5"/><circle cx="12" cy="4" r="1.5"/><circle cx="6" cy="10" r="1.5"/><circle cx="12" cy="10" r="1.5"/><circle cx="6" cy="16" r="1.5"/><circle cx="12" cy="16" r="1.5"/></svg></button>`;}
+function goalDragAttrs(item,key){return `data-reorder-id="${esc(item.id)}" data-reorder-key="${esc(key)}" data-reorder-group="${linkedWork(item,key)?'linked':'independent'}"`;}
+function dragGoalRows(row){return [...row.parentElement.children].filter(el=>el.hasAttribute('data-reorder-id')&&el.dataset.reorderGroup===row.dataset.reorderGroup);}
+function commitGoalOrder(row,target,after){
+  if(!row.isConnected||!target.isConnected||row===target||row.parentElement!==target.parentElement||row.dataset.reorderGroup!==target.dataset.reorderGroup)return;
+  const old=dragGoalRows(row),next=old.filter(el=>el!==row);
+  const at=next.indexOf(target);if(at<0)return;
+  next.splice(at+(after?1:0),0,row);
+  if(next.every((el,i)=>el===old[i]))return;
+  const ref={...row.dataset};
+  const records=next.map(el=>{const {reorderId:id,reorderKey:key}=el.dataset;return key.startsWith('year:')?data.goals.find(g=>g.id===id):data.tasks[key]?.find(g=>g.id===id);});
+  if(records.some(item=>!item))return;
+  records.forEach((item,i)=>item.goalOrder=i);
+  save();render();
+  const handle=[...content.querySelectorAll('[data-reorder-id]')].find(el=>el.dataset.reorderId===ref.reorderId&&el.dataset.reorderKey===ref.reorderKey)?.querySelector('[data-goal-drag]');
+  handle?.focus({preventScroll:true});
+}
+let goalDrag=null;
+function clearGoalDrop(drag){drag.target?.classList.remove('goal-drop-before','goal-drop-after');drag.target=null;}
+function updateGoalDrop(drag){
+  clearGoalDrop(drag);
+  if(!drag.row.isConnected)return;
+  const rows=dragGoalRows(drag.row).filter(el=>el!==drag.row);
+  let best=null,distance=Infinity;
+  for(const el of rows){
+    const box=el.getBoundingClientRect();
+    const dx=Math.max(box.left-drag.x,0,drag.x-box.right),dy=Math.max(box.top-drag.y,0,drag.y-box.bottom);
+    const d=dx*dx+dy*dy;
+    if(d<distance){best={el,box};distance=d;}
+  }
+  if(!best)return;
+  drag.target=best.el;
+  const box=best.box,grid=drag.row.parentElement.classList.contains('yearly-goal-grid')&&getComputedStyle(drag.row.parentElement).gridTemplateColumns.split(' ').length>1;
+  drag.after=grid&&drag.y>=box.top&&drag.y<=box.bottom?drag.x>box.left+box.width/2:drag.y>box.top+box.height/2;
+  best.el.classList.add(drag.after?'goal-drop-after':'goal-drop-before');
+}
+function goalDragFrame(){
+  const drag=goalDrag;if(!drag||!drag.active)return;
+  if(!drag.row.isConnected){endGoalDrag(false);return;}
+  const top=Math.max(0,header.getBoundingClientRect().bottom),bottom=Math.min(innerHeight,navigation.getBoundingClientRect().top);
+  const amount=drag.y<top+45?-Math.min(18,(top+45-drag.y)/3):drag.y>bottom-45?Math.min(18,(drag.y-bottom+45)/3):0;
+  if(amount){window.scrollBy(0,amount);updateGoalDrop(drag);}
+  drag.frame=requestAnimationFrame(goalDragFrame);
+}
+function endGoalDrag(commit){
+  const drag=goalDrag;if(!drag)return;goalDrag=null;cancelAnimationFrame(drag.frame);
+  const target=drag.target,after=drag.after;
+  clearGoalDrop(drag);drag.row.classList.remove('goal-dragging');document.body.classList.remove('goal-reordering');
+  if(drag.handle.hasPointerCapture(drag.pointer))drag.handle.releasePointerCapture(drag.pointer);
+  if(commit&&drag.active&&target)commitGoalOrder(drag.row,target,after);
+}
+content.addEventListener('pointerdown',event=>{
+  const handle=event.target.closest('[data-goal-drag]');if(!handle||!event.isPrimary||event.button!==0||goalDrag)return;
+  const row=handle.closest('[data-reorder-id]');if(!row||dragGoalRows(row).length<2)return;
+  event.preventDefault();handle.setPointerCapture(event.pointerId);
+  goalDrag={row,handle,pointer:event.pointerId,x:event.clientX,y:event.clientY,startX:event.clientX,startY:event.clientY,active:false,target:null,frame:0};
+});
+content.addEventListener('pointermove',event=>{
+  const drag=goalDrag;if(!drag||event.pointerId!==drag.pointer)return;
+  drag.x=event.clientX;drag.y=event.clientY;
+  if(!drag.active&&Math.hypot(drag.x-drag.startX,drag.y-drag.startY)>5){drag.active=true;drag.row.classList.add('goal-dragging');document.body.classList.add('goal-reordering');drag.frame=requestAnimationFrame(goalDragFrame);}
+  if(drag.active){event.preventDefault();updateGoalDrop(drag);}
+});
+content.addEventListener('pointerup',event=>{if(goalDrag?.pointer===event.pointerId)endGoalDrag(true);});
+content.addEventListener('pointercancel',event=>{if(goalDrag?.pointer===event.pointerId)endGoalDrag(false);});
+content.addEventListener('lostpointercapture',event=>{if(goalDrag?.pointer===event.pointerId)endGoalDrag(false);});
+content.addEventListener('keydown',event=>{
+  const handle=event.target.closest('[data-goal-drag]');if(!handle||!['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(event.key))return;
+  event.preventDefault();const row=handle.closest('[data-reorder-id]'),rows=dragGoalRows(row),index=rows.indexOf(row),direction=['ArrowUp','ArrowLeft'].includes(event.key)?-1:1;
+  if(rows[index+direction])commitGoalOrder(row,rows[index+direction],direction>0);
+});
 function taskCard(listKey,title,glyph,tone,otherLists=[]) {
   const keys=[...otherLists,listKey];
   const list=orderGoalRows(listKey.startsWith('day:')?dailyGoalRows(listKey.slice(4)):periodGoalRows(listKey));
@@ -973,16 +1042,16 @@ function taskCard(listKey,title,glyph,tone,otherLists=[]) {
   const worked=list.filter(({item,key})=>linkedWork(item,key)&&workedOn(item,selected)).length;
   return `<article class="card panel goal-card"><div class="goal-card-top">${iconBox(glyph,tone)}<div><h2>${title}</h2><p>${hasLinked?worked+' worked on '+esc(shortDate(selected))+' · ':''}${count} of ${list.length} complete</p></div></div>
   ${progress(list.length?Math.round(count/list.length*100):0)}
-  ${list.length?`<div class="task-list">${list.map(({item,key,carried})=>`<div class="task-row"><label><input type="checkbox" class="checkbox" data-task="${esc(item.id)}" data-list="${esc(key)}" ${goalRowChecked(item,key)?'checked':''} ${linkedWork(item,key)&&(item.done||item.finalized)?'disabled':''} aria-label="${esc((linkedWork(item,key)?'Worked on '+shortDate(selected)+': ':'Complete ')+taskDisplayName(item,key))}"><span>${esc(taskDisplayName(item,key))}${priorityLabel(item)}${goalWorkLabel(item,key)}${carried?'<small>Carried forward</small>':''}${parentName(item,key)?`<small>${parentName(item,key)===taskDisplayName(item,key)?'Linked to '+(goalParentLabels[key.split(':')[0]]+' goal'):'↳ '+esc(parentName(item,key))}</small>`:''}${key.startsWith('quarter:')&&monthlyChildren(item).length?`<small>${monthlyChildren(item).filter(x=>x.item.done).length}/${monthlyChildren(item).length} monthly goals complete</small>`:''}</span></label>${round('Edit '+taskDisplayName(item,key),'edit-task','edit','data-list="'+esc(key)+'" data-value="'+esc(item.id)+'"')}</div>`).join('')}</div>`:'<p class="empty">No goals added yet.</p>'}
+  ${list.length?`<div class="task-list">${list.map(({item,key,carried})=>`<div class="task-row" ${goalDragAttrs(item,key)}>${goalDragHandle(taskDisplayName(item,key))}<label><input type="checkbox" class="checkbox" data-task="${esc(item.id)}" data-list="${esc(key)}" ${goalRowChecked(item,key)?'checked':''} ${linkedWork(item,key)&&(item.done||item.finalized)?'disabled':''} aria-label="${esc((linkedWork(item,key)?'Worked on '+shortDate(selected)+': ':'Complete ')+taskDisplayName(item,key))}"><span>${esc(taskDisplayName(item,key))}${goalWorkLabel(item,key)}${carried?'<small>Carried forward</small>':''}${parentName(item,key)?`<small>${parentName(item,key)===taskDisplayName(item,key)?'Linked to '+(goalParentLabels[key.split(':')[0]]+' goal'):'↳ '+esc(parentName(item,key))}</small>`:''}${key.startsWith('quarter:')&&monthlyChildren(item).length?`<small>${monthlyChildren(item).filter(x=>x.item.done).length}/${monthlyChildren(item).length} monthly goals complete</small>`:''}</span></label>${round('Edit '+taskDisplayName(item,key),'edit-task','edit','data-list="'+esc(key)+'" data-value="'+esc(item.id)+'"')}</div>`).join('')}</div>`:'<p class="empty">No goals added yet.</p>'}
   ${button('Add goal','add-task','plus','button secondary','data-list="'+esc(listKey)+'"')}</article>`;
 }
 function annualGoalCard(goal,index) {
   const done=goal.steps.filter(item=>item.done).length;
   const children=orderGoalRows(quarterlyChildren(goal));
   const rewardStatus=goal.steps.length>0 && done===goal.steps.length;
-  return `<article class="card panel goal-card">
-  <div class="goal-card-top">${iconBox('target', ['green','peach','lavender','blue'][index%4])}<div><h2>${esc(goal.name)}</h2><p>${esc(goal.category)} · ${esc(goal.type)}</p>${priorityLabel(goal)}</div>${round('Edit '+goal.name,'edit-goal','edit','data-value="'+esc(goal.id)+'"')}</div>
-  ${goal.description?`<p class="goal-description">${esc(goal.description)}</p>`:''}<label class="observation"><input type="checkbox" class="checkbox" data-annual-done="${esc(goal.id)}" ${goal.done?'checked':''}> Yearly goal completed</label>${progress(goal.done?100:children.length?Math.round(children.filter(x=>x.item.done).length/children.length*100):goal.steps.length?Math.round(done/goal.steps.length*100):0)}${children.length?`<div class="task-list"><p class="goal-meta">Quarterly goals · ${children.filter(x=>x.item.done).length} of ${children.length} complete</p>${children.map(({key,item})=>`<div class="task-row"><label><input type="checkbox" class="checkbox" data-task="${esc(item.id)}" data-list="${esc(key)}" ${goalRowChecked(item,key)?'checked':''} ${linkedWork(item,key)&&item.done?'disabled':''}><span>${esc(taskDisplayName(item,key))}${priorityLabel(item)}${goalWorkLabel(item,key)}<small>Q${Number(key.split(':')[2])+1}</small></span></label></div>`).join('')}</div>`:''}
+  return `<article class="card panel goal-card" ${goalDragAttrs(goal,'year:'+goal.year)}>
+  <div class="goal-card-top">${goalDragHandle(goal.name)}${iconBox('target', ['green','peach','lavender','blue'][index%4])}<div><h2>${esc(goal.name)}</h2><p>${esc(goal.category)} · ${esc(goal.type)}</p></div>${round('Edit '+goal.name,'edit-goal','edit','data-value="'+esc(goal.id)+'"')}</div>
+  ${goal.description?`<p class="goal-description">${esc(goal.description)}</p>`:''}<label class="observation"><input type="checkbox" class="checkbox" data-annual-done="${esc(goal.id)}" ${goal.done?'checked':''}> Yearly goal completed</label>${progress(goal.done?100:children.length?Math.round(children.filter(x=>x.item.done).length/children.length*100):goal.steps.length?Math.round(done/goal.steps.length*100):0)}${children.length?`<div class="task-list"><p class="goal-meta">Quarterly goals · ${children.filter(x=>x.item.done).length} of ${children.length} complete</p>${children.map(({key,item})=>`<div class="task-row"><label><input type="checkbox" class="checkbox" data-task="${esc(item.id)}" data-list="${esc(key)}" ${goalRowChecked(item,key)?'checked':''} ${linkedWork(item,key)&&item.done?'disabled':''}><span>${esc(taskDisplayName(item,key))}${goalWorkLabel(item,key)}<small>Q${Number(key.split(':')[2])+1}</small></span></label></div>`).join('')}</div>`:''}
   <p class="goal-meta">${done} of ${goal.steps.length} steps complete</p>
   ${goal.steps.length?`<div class="task-list">${goal.steps.map(step=>`<div class="task-row"><label><input class="checkbox" type="checkbox" data-step="${esc(step.id)}" data-goal="${esc(goal.id)}" ${step.done?'checked':''}><span>${esc(step.name)}${step.due?`<small>${esc(shortDate(step.due))}</small>`:''}</span></label>${round('Edit '+step.name,'edit-step','edit','data-goal="'+esc(goal.id)+'" data-value="'+esc(step.id)+'"')}</div>`).join('')}</div>`:'<p class="empty">Add the steps you’ll take toward this goal.</p>'}
   ${goal.reward?`<div class="reward-note">${icon('gift',18)}<div><strong>${rewardStatus?'Reward earned':'Planned reward'}</strong><p>${esc(goal.reward)}</p></div></div>`:''}
@@ -991,7 +1060,7 @@ function annualGoalCard(goal,index) {
 function goals() {
   const year=yearKey(selected);
   const days=weekOf(selected);
-  const annualGoals=data.goals.filter(goal=>goal.year===year).sort((a,b)=>priorityRank(a)-priorityRank(b));
+  const annualGoals=data.goals.filter(goal=>goal.year===year).sort((a,b)=>goalRank(a)-goalRank(b));
   let period=shortDate(days[0])+' – '+shortDate(days[6]);
   let cards=taskCard('week:'+days[0],'This week','calendar','green');
   let actions=`<div class="pager">${round('Previous week','shift-week','left','data-value="-7"')}${round('Next week','shift-week','right','data-value="7"')}</div>`;
@@ -1019,7 +1088,7 @@ function goals() {
   }
   const quarterCount=new Set([0,1,2,3].flatMap(i=>periodGoalRows('quarter:'+year+':'+i).map(({item})=>item.id))).size;
   const summary=quarterCount||annualGoals.length?`<div class="goal-overview" aria-label="Saved goals for ${year}">${quarterCount?button(quarterCount+' quarterly goals','goal-tab','target','button secondary','data-value="Quarterly"'):''}${annualGoals.length?button(annualGoals.length+' yearly goals','goal-tab','calendar','button secondary','data-value="Yearly"'):''}</div>`:'';
-  return `${pageIntro('Goals',period,actions)}${tabstrip(['Daily','Weekly','Monthly','Quarterly','Yearly'],goalTab,'goal-tab','Goal periods')}${summary}<div class="goal-grid ${goalTab==='Monthly'?'monthly-goals':goalTab==='Daily'?'daily-goals':''}">${cards}${goalTab==='Daily'&&sectionVisible('journal')?journal():''}</div>`;
+  return `${pageIntro('Goals',period,actions)}${tabstrip(['Daily','Weekly','Monthly','Quarterly','Yearly'],goalTab,'goal-tab','Goal periods')}${summary}<div class="goal-grid ${goalTab==='Monthly'?'monthly-goals':goalTab==='Daily'?'daily-goals':goalTab==='Yearly'?'yearly-goal-grid':''}">${cards}${goalTab==='Daily'&&sectionVisible('journal')?journal():''}</div>`;
 }
 function yearControls() {
   return `<div class="pager">${round('Previous year','shift-year','left','data-value="-1"')}${round('Next year','shift-year','right','data-value="1"')}</div>`;
@@ -1141,6 +1210,7 @@ const stickyObserver=new ResizeObserver(updateStickyOffsets);
 stickyObserver.observe(header);
 window.addEventListener('resize',updateStickyOffsets);
 function render(){
+  if(goalDrag)endGoalDrag(false);
   const oldJump=content.querySelector('.log-jump');if(oldJump)stickyObserver.unobserve(oldJump);
   applyColorTheme();
   renderShell();
@@ -1214,7 +1284,6 @@ function editHabit(id) {
 function editTask(listKey,id) {
   const item=data.tasks[listKey]?.find(task=>task.id===id);
   openDialog(item?'Edit goal':'Add a goal',`<input type="hidden" name="list" value="${esc(listKey)}"><input type="hidden" name="id" value="${esc(id)}">${field('Goal','name',item?taskDisplayName(item,listKey):'',{required:true,placeholder:'Write a goal you can check off.'})}
-    ${selectField('Priority','priority',goalPriorities,goalPriority(item))}
     ${taskParentOptions(listKey,item)}
     <div data-overall-setting hidden style="display:none"><hr class="section-divider"><label class="observation"><input class="checkbox" type="checkbox" name="completeOverall"> <strong>Complete overall goal</strong></label><p class="modal-note" data-overall-hint>Only use this when the goal is actually achieved.</p></div>
     ${item?.done&&linkedWork(item,listKey)?'<label class="observation"><input class="checkbox" type="checkbox" name="reopenGoal"> Reopen this goal only</label>':''}
@@ -1252,7 +1321,6 @@ function editAnnualGoal(id) {
   const goal=data.goals.find(item=>item.id===id);
   openDialog(goal?'Edit yearly goal':'New yearly goal',`<input type="hidden" name="id" value="${esc(id)}">
     ${field('Goal name','name',goal?.name,{required:true,placeholder:'What do you want to accomplish?'})}
-    ${selectField('Priority','priority',goalPriorities,goalPriority(goal))}
     <div class="fields">${selectField('Category','category',yearlyCategories,goal?.category)}${selectField('Goal type','type',['Short-term goal','Long-term goal'],goal?.type)}</div>
     ${field('Goal details','description',goal?.description,{textarea:true,placeholder:'Why does it matter?'})}
     ${field('Reward','reward',goal?.reward,{placeholder:'How will you celebrate?'})}
@@ -1594,7 +1662,7 @@ document.addEventListener('submit', event=>{
     case 'task-form': {
       const items=data.tasks[list] ??= [];
       const item=items.find(item=>item.id===id);
-      const values={name,priority:goalPriority(fields)};
+      const values={name};
       if(fields.parentId!==undefined){values.parentId=fields.parentId;values.useParentName=Boolean(fields.parentId&&fields.useParentName);}
       const target=item??{id:uid(),done:false};Object.assign(target,values);if(!item)items.push(target);
       if(fields.completeOverall&&goalParent(target,list))finishGoalChain(target,list);
@@ -1602,7 +1670,7 @@ document.addEventListener('submit', event=>{
       break;
     }
     case 'goal-form': {
-      const values={name,priority:goalPriority(fields),category:fields.category,type:fields.type,description:fields.description.trim(),reward:fields.reward.trim()};
+      const values={name,category:fields.category,type:fields.type,description:fields.description.trim(),reward:fields.reward.trim()};
       const item=data.goals.find(item=>item.id===id);
       if (item) Object.assign(item,values);
       else data.goals.push({id:uid(),year:yearKey(selected),steps:[],...values});

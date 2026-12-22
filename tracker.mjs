@@ -1249,17 +1249,18 @@ async function refreshAI(){
  const timeout=setTimeout(()=>request.controller.abort(),90000);
  try{
   const response=await fetch(aiEndpoint,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:raw,credentials:'omit',cache:'no-store',signal:request.controller.signal});
-  if(!response.ok)throw Error('AI service unavailable');
+  if(!response.ok){const result=await response.json().catch(()=>({}));const err=Error(typeof result.error==='string'?result.error:'AI service unavailable');err.aiStatus=response.status;throw err;}
   const result=await response.json(),report=result.report;
   if(!report||!['summary',...aiSections.map(x=>x[0])].every(k=>typeof report[k]==='string'&&report[k].length>0&&report[k].length<=18000))throw Error('Invalid summary');
   if(aiRequest!==request||workspaceSession()!==token||JSON.stringify(aiPrefs())!==JSON.stringify(prefs))return;
   const next=aiRead(aiCacheKey,{});next[key]={digest,report,at:Date.now()};
   const entries=Object.entries(next).sort((a,b)=>b[1].at-a[1].at).slice(0,24);try{localStorage.setItem(aiCacheKey,JSON.stringify(Object.fromEntries(entries)));}catch{}
   if(aiPeriod()?.period===p.period)aiPaint(report,'Updated '+new Date().toLocaleString('en-CA')+(payload.coverage.truncatedFields?' · Some long notes were shortened for analysis.':''));
- }catch{
+ }catch(error){
   if(aiRequest!==request)return;
   aiFailures.set(key,Date.now()+300000);
-  if(aiPeriod()?.period===p.period){aiPaint(saved?.report,saved?message+' · Update temporarily unavailable.':'AI insights are waiting for the private Gemini service to be configured or reconnected.');queueAI(300000);}
+  const reason=error.aiStatus===401?'Workspace session expired. Reconnect in Settings.':error.aiStatus?error.message:'AI connection unavailable. Retrying automatically.';
+  if(aiPeriod()?.period===p.period){aiPaint(saved?.report,saved?message+' · '+reason:reason);queueAI(300000);}
  }finally{clearTimeout(timeout);if(aiRequest===request)aiRequest=null;}
 }
 

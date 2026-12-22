@@ -14,7 +14,7 @@ export default {async fetch(request,env){
   const token=request.headers.get('Authorization')||'';
   if(!/^Bearer [A-Za-z0-9_-]{43}$/.test(token))return json({error:'Sign in required'},401);
   if(!env.GEMINI_API_KEY||!env.GEMINI_MODEL)return json({error:'AI service not configured'},503);
-  const auth=await fetch(AUTH,{headers:{Authorization:token,Origin:ORIGIN},redirect:'error',signal:AbortSignal.timeout(15000)});
+  let auth;try{auth=await env.WORKSPACE_AUTH.fetch(new Request(AUTH,{headers:{Authorization:token,Origin:ORIGIN},redirect:'error'}));}catch{return json({error:'Workspace authentication service unavailable'},503);}
   if(!auth.ok){await auth.body?.cancel();return json({error:'Session verification failed'},auth.status===401?401:503);}
   await auth.body?.cancel();
   if(env.AI_LIMITER&&!(await env.AI_LIMITER.limit({key:'life-tracker'})).success)return json({error:'Try again later'},429);
@@ -25,8 +25,8 @@ export default {async fetch(request,env){
   let data;try{data=JSON.parse(new TextDecoder().decode(all));}catch{return json({error:'Invalid data'},400);}
   if(!/^\d{4}(-\d{2})?$/.test(data?.period)||!Array.isArray(data.days)||!Array.isArray(data.goals)||!data.coverage)return json({error:'Invalid report period'},400);
   const model=env.GEMINI_MODEL.replace(/^models\//,'');if(!/^gemini-[a-z0-9.-]+$/.test(model))return json({error:'Model not configured'},503);
-  const response=await fetch(GOOGLE+'/models/'+model+':generateContent',{method:'POST',headers:{'x-goog-api-key':env.GEMINI_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({systemInstruction:{parts:[{text:prompt}]},contents:[{role:'user',parts:[{text:JSON.stringify(data)}]}],generationConfig:{responseMimeType:'application/json',maxOutputTokens:8192,temperature:0.4}}),signal:AbortSignal.timeout(80000),redirect:'error'});
-  if(!response.ok){await response.body?.cancel();return json({error:'Gemini request failed'},response.status===429?429:502);}
+  let response;try{response=await fetch(GOOGLE+'/models/'+model+':generateContent',{method:'POST',headers:{'x-goog-api-key':env.GEMINI_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({systemInstruction:{parts:[{text:prompt}]},contents:[{role:'user',parts:[{text:JSON.stringify(data)}]}],generationConfig:{responseMimeType:'application/json',maxOutputTokens:8192,temperature:0.4}}),signal:AbortSignal.timeout(80000),redirect:'error'});}catch{return json({error:'Gemini connection timed out or unavailable'},502);}
+  if(!response.ok){await response.body?.cancel();return json({error:response.status===429?'Gemini quota or rate limit reached':response.status===400||response.status===401||response.status===403?'Gemini API key or project rejected':response.status===404?'Gemini model unavailable':'Gemini request failed'},response.status===429?429:502);}
   const result=await response.json(),candidate=result.candidates?.[0];
   const raw=candidate?.content?.parts?.filter(p=>!p.thought).map(p=>p.text??'').join('')??'';
   let report;try{report=JSON.parse(raw.replace(/^\s*```(?:json)?\s*/i,'').replace(/\s*```\s*$/,''));}catch{return json({error:'Invalid Gemini response'},502);}

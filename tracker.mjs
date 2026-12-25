@@ -523,8 +523,8 @@ function checkin() {
 }
 
 
-const fitnessOrigin = 'https://fitness-145.restedherring2.chatgpt.site';
-const fitnessTokenKey='life-tracker-fitness-connection-v1';
+const fitnessOrigin = 'https://wendy-my-fitness-studio.wendyampadu.workers.dev';
+const fitnessTokenKey='life-tracker-fitness-connection-v2';
 const fitnessTokenPattern=/^\d+\.[a-f0-9-]{36}\.[a-f0-9]{64}$/;
 let fitnessToken='';
 try {

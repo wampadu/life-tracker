@@ -1863,20 +1863,25 @@ window.addEventListener('storage', event=>{
 
 const cloudApi='https://wendy-workspace-api.wendyampadu.workers.dev/life-tracker';
 const cloudBaselineKey='life-tracker-cloud-baseline-v1';
-let cloudTimer,cloudBusy=false,cloudConflict=null,cloudStatus='',cloudConnected=false;
+let cloudTimer,cloudBusy=false,cloudConflict=null,cloudStatus='',cloudConnected=false,cloudQueued=false,cloudQueuedChoice='',cloudRetryDelay=2000;
+function lastCloudSync(){const stamp=cloudBaseline()?.syncedAt;return Number.isFinite(stamp)?' · Last synced '+new Date(stamp).toLocaleString('en-CA',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'';}
 function workspaceSession(){
   try{const value=JSON.parse(localStorage.getItem('workspace:session')||'null');return typeof value==='string'&&/^[A-Za-z0-9_-]{43}$/.test(value)?value:'';}catch{return '';}
 }
 function localTrackerSnapshot(){try{const x=JSON.parse(localStorage.getItem(storageKey)||'null');if(validState(x))return x;}catch{}return structuredClone(data);}
 function cloudBaseline(){try{const x=JSON.parse(localStorage.getItem(cloudBaselineKey)||'null');if(x&&Number.isInteger(x.revision)&&validState(x.state))return x;}catch{}return null;}
-function setCloudStatus(message){cloudStatus=message;const el=dialog.querySelector('[data-cloud-status]');if(el)el.textContent=message;const actions=dialog.querySelector('[data-cloud-conflict]');if(actions)actions.hidden=!cloudConflict;}
+function setCloudStatus(message){cloudStatus=message;const el=dialog.querySelector('[data-cloud-status]');if(el)el.textContent=message+(cloudConnected?'':lastCloudSync());const actions=dialog.querySelector('[data-cloud-conflict]');if(actions)actions.hidden=!cloudConflict;}
 function workspaceSyncControls(){
  const linked=Boolean(workspaceSession());
- return '<h3 class="section-divider">Cross-device sync</h3><p class="modal-note" data-cloud-status role="status">'+esc(cloudStatus||(linked?'Private Workspace connection available.':'Link this browser to your existing Workspace account to sync your logs.'))+'</p><div class="setting-actions">'+button('Sync now','tracker-cloud-sync','','button secondary')+'<a class="button secondary" href="https://wampadu.github.io/workspace/" target="_blank" rel="noopener">Open Workspace to link device</a></div><div data-cloud-conflict '+(cloudConflict?'':'hidden')+'><p class="modal-note">Both devices changed some of the same fields. Other changes will be combined automatically. Choose which version to keep for overlapping changes.</p><div class="setting-actions">'+button('Keep this device','tracker-cloud-local','','button secondary')+button('Keep cloud version','tracker-cloud-remote','','button secondary')+'</div></div>';
+ return '<h3 class="section-divider">Cross-device sync</h3><p class="modal-note" data-cloud-status role="status">'+esc((cloudStatus||(linked?'Private Workspace connection available.':'Link this browser to your existing Workspace account to sync your logs.'))+(linked&&!cloudConnected?lastCloudSync():''))+'</p><div class="setting-actions">'+button('Sync now','tracker-cloud-sync','','button secondary')+'<a class="button secondary" href="https://wampadu.github.io/workspace/" target="_blank" rel="noopener">Open Workspace to link device</a></div><div data-cloud-conflict '+(cloudConflict?'':'hidden')+'><p class="modal-note">Both devices changed some of the same fields. Other changes will be combined automatically. Choose which version to keep for overlapping changes.</p><div class="setting-actions">'+button('Keep this device','tracker-cloud-local','','button secondary')+button('Keep cloud version','tracker-cloud-remote','','button secondary')+'</div></div>';
 }
-function scheduleTrackerSync(delay=1600){
- if(!workspaceSession()||cloudConflict)return;
+function scheduleTrackerSync(delay=350){
+ if(!workspaceSession())return;
  clearTimeout(cloudTimer);cloudTimer=setTimeout(()=>void syncTrackerCloud(),delay);
+}
+function retryTrackerSync(){
+ scheduleTrackerSync(cloudRetryDelay);
+ cloudRetryDelay=Math.min(cloudRetryDelay*2,60000);
 }
 async function cloudRequest(token,method,payload){
  const response=await fetch(cloudApi,{method,headers:{Authorization:'Bearer '+token,...(payload?{'Content-Type':'application/json'}:{})},...(payload?{body:JSON.stringify(payload)}:{}),cache:'no-store',credentials:'omit',signal:AbortSignal.timeout(15000)});
@@ -1886,12 +1891,12 @@ async function cloudRequest(token,method,payload){
 function saveCloudResult(merged,revision,localBefore){
  // Edits made during an in-flight request are kept and uploaded on the next run.
  const latest=localTrackerSnapshot(),next=mergeTrackerStates(localBefore,latest,merged,'local').state;
- const changed=!sameValue(latest,next);
+ const changed=!sameValue(latest,next),displayChanged=!sameValue(data,next);
  if(!validState(next))throw Error('Invalid merged state');
- localStorage.setItem(storageKey,JSON.stringify(next));
- localStorage.setItem(cloudBaselineKey,JSON.stringify({revision,state:merged}));
+ if(changed||!localStorage.getItem(storageKey))localStorage.setItem(storageKey,JSON.stringify(next));
+ localStorage.setItem(cloudBaselineKey,JSON.stringify({revision,state:merged,syncedAt:Date.now()}));
  data=next;
- if(changed){
+ if(changed||displayChanged){
    applyColorTheme();
    const active=document.activeElement;
    if(!dialog.open&&(!content.contains(active)||!active.matches('input:not([type="checkbox"]),textarea,select')))render();
@@ -1900,9 +1905,9 @@ function saveCloudResult(merged,revision,localBefore){
  return !sameValue(next,merged);
 }
 async function syncTrackerCloud(choice=''){
- if(cloudBusy||(!choice&&cloudConflict))return;
+ if(cloudBusy){cloudQueued=true;if(choice)cloudQueuedChoice=choice;return;}
  const token=workspaceSession();if(!token){setCloudStatus('Not connected. Open Workspace and link this device first. Your local entries are safe.');return;}
- cloudBusy=true;
+ clearTimeout(cloudTimer);cloudBusy=true;
  try{
    const work=async()=>{
     setCloudStatus('Syncing securely with PowerNet…');
@@ -1914,7 +1919,7 @@ async function syncTrackerCloud(choice=''){
      let merged=local;
      if(remote.state){
        const result=mergeTrackerStates(base&&base.revision<=remote.revision?base.state:newState(),local,remote.state,choice);
-       if(result.conflicts.length&&!choice){cloudConflict=result.conflicts;setCloudStatus('Sync paused: '+result.conflicts.length+' overlapping changes. Choose which version to keep. Your data is safe on both devices.');return;}
+       if(result.conflicts.length&&!choice){cloudConnected=false;cloudConflict=result.conflicts;setCloudStatus('Sync paused: '+result.conflicts.length+' overlapping changes. Choose which version to keep. Your data is safe on both devices.');return;}
        merged=result.state;
      }
      if(!validState(merged))throw Error('Invalid combined tracker');
@@ -1924,30 +1929,38 @@ async function syncTrackerCloud(choice=''){
        catch(e){if(e.status===409)continue;throw e;}
      }
      if(workspaceSession()!==token)return;
+     if(!Number.isInteger(revision)||revision<0)throw Error('Invalid cloud revision');
      const pending=saveCloudResult(merged,revision,local);
-     cloudConflict=null;cloudConnected=true;
-     setCloudStatus('Synced with PowerNet · '+new Date().toLocaleTimeString('en-CA',{hour:'numeric',minute:'2-digit'}));
+     cloudConflict=null;cloudConnected=true;cloudRetryDelay=2000;
+     setCloudStatus('Synced with PowerNet · '+new Date().toLocaleString('en-CA',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}));
      if(pending)scheduleTrackerSync();
      return;
     }
-    setCloudStatus('Another device is updating the tracker. Your local entries are safe; sync will retry.');
+    cloudConnected=false;setCloudStatus('Another device is updating the tracker. Your local entries are safe; sync will retry.');retryTrackerSync();
    };
-   if(navigator.locks?.request)await navigator.locks.request('life-tracker-cloud-sync-v1',{ifAvailable:true},lock=>lock?work():undefined);
+   if(navigator.locks?.request)await navigator.locks.request('life-tracker-cloud-sync-v1',{ifAvailable:true},lock=>{if(lock)return work();if(choice){cloudQueuedChoice=choice;cloudQueued=true;}scheduleTrackerSync(1000);});
    else await work();
  }catch(e){
     cloudConnected=false;
     const message=e.status===401?'Workspace session expired. Link this device again.':e.status===404?'Cloud sync service is not available yet.':e.status===413?'Cloud storage limit reached. Export a backup; no local data was deleted.':'Cloud sync temporarily unavailable. Local entries are saved.';
     setCloudStatus(message);
- }finally{cloudBusy=false;}
+    if(![401,403,404,413].includes(e.status))retryTrackerSync();
+ }finally{
+   cloudBusy=false;
+   if(cloudQueued){const queuedChoice=cloudQueuedChoice;cloudQueued=false;cloudQueuedChoice='';if(queuedChoice&&workspaceSession()===token){clearTimeout(cloudTimer);cloudTimer=setTimeout(()=>void syncTrackerCloud(queuedChoice),1000);}else scheduleTrackerSync(1000);}
+ }
 }
 window.addEventListener('storage',event=>{
- if(event.key==='workspace:session'){cloudConflict=null;aiRequest?.controller.abort();aiRequest=null;queueAI();void syncTrackerCloud();}
+ if(event.key==='workspace:session'){cloudConflict=null;cloudConnected=false;cloudQueuedChoice='';aiRequest?.controller.abort();aiRequest=null;queueAI();void syncTrackerCloud();}
  if(event.key===aiPrefsKey||event.key===aiCacheKey)queueAI();
- if(event.key===cloudBaselineKey&&!cloudBusy&&event.newValue){cloudConflict=null;}
+ if(event.key===cloudBaselineKey&&!cloudBusy&&event.newValue){const baseline=cloudBaseline();if(baseline?.syncedAt&&sameValue(localTrackerSnapshot(),baseline.state)){cloudConflict=null;cloudConnected=true;setCloudStatus('Synced with PowerNet · '+new Date(baseline.syncedAt).toLocaleString('en-CA',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}));}}
 });
-window.addEventListener('focus',()=>{if(workspaceSession())void syncTrackerCloud();});
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&workspaceSession())void syncTrackerCloud();});
-setInterval(()=>{if(!document.hidden&&workspaceSession())void syncTrackerCloud();},60000);
+window.addEventListener('focus',()=>{if(workspaceSession())scheduleTrackerSync(0);});
+window.addEventListener('online',()=>{cloudRetryDelay=2000;scheduleTrackerSync(0);});
+window.addEventListener('pageshow',()=>scheduleTrackerSync(0));
+window.addEventListener('message',event=>{if(window.parent!==window&&event.source===window.parent&&event.origin===location.origin&&event.data?.type==='workspace:tracker-refresh')scheduleTrackerSync(0);});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&workspaceSession())scheduleTrackerSync(0);});
+setInterval(()=>{if(!document.hidden&&workspaceSession()&&!cloudBusy&&!cloudConflict)void syncTrackerCloud();},15000);
 
 render();
 requestFitnessSync();

@@ -31,6 +31,7 @@ public class WidgetContentService extends RemoteViewsService {
     rows.add(new Row(0,"Daily goals"));
     String status=Vault.status(context);boolean current=LifeTracker.today().equals(date);
     rows.add(new Row(1,!status.isEmpty()?status:!current?"Out of date · tap refresh":label+" · "+snap.optInt("done")+" of "+count+" complete"));
+    if(snap.optLong("updated",0)>0)rows.add(new Row(1,LifeTracker.lastSync(context)));
     if(count==0)rows.add(new Row(1,"No goals yet."));
     for(int i=0;i<count;i++){
      JSONObject goal=goals.optJSONObject(i);if(goal==null)continue;boolean checked=goal.optBoolean("done");

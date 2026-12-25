@@ -25,9 +25,9 @@ public class BridgeWork extends Worker {
   try{if(refresh)LifeTracker.refresh(c);else LifeTracker.toggle(c,key,getInputData().getString("id"),getInputData().getString("date"),getInputData().getBoolean("done",false));}
   catch(Exception e){
    Vault.status(c,LifeTracker.error(e));GoalWidget.renderAll(c);
-   boolean transientError=e instanceof java.io.IOException&&(!(e instanceof LifeTracker.HttpError)||((LifeTracker.HttpError)e).status>=500||((LifeTracker.HttpError)e).status==429);
+   boolean transientError=LifeTracker.transientError(e);
    // Retry reads only. Never silently replay a stale checkbox mutation.
-   if(refresh&&transientError&&getRunAttemptCount()<3)return Result.retry();
+   if(refresh&&transientError&&getRunAttemptCount()<5)return Result.retry();
    return Result.success();
   }
   GoalWidget.renderAll(c);return Result.success();

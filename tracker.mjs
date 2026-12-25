@@ -1958,7 +1958,7 @@ window.addEventListener('storage',event=>{
 window.addEventListener('focus',()=>{if(workspaceSession())scheduleTrackerSync(0);});
 window.addEventListener('online',()=>{cloudRetryDelay=2000;scheduleTrackerSync(0);});
 window.addEventListener('pageshow',()=>scheduleTrackerSync(0));
-window.addEventListener('message',event=>{if(window.parent!==window&&event.source===window.parent&&event.origin===location.origin&&event.data?.type==='workspace:tracker-refresh')scheduleTrackerSync(0);});
+window.addEventListener('message',event=>{if(window.parent!==window&&event.source===window.parent&&event.origin===location.origin&&event.data?.type==='workspace:tracker-refresh'){scheduleTrackerSync(0);requestFitnessSync();}});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&workspaceSession())scheduleTrackerSync(0);});
 setInterval(()=>{if(!document.hidden&&workspaceSession()&&!cloudBusy&&!cloudConflict)void syncTrackerCloud();},15000);
 

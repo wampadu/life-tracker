@@ -22,13 +22,26 @@ export class TrackerStore{
    if(!await equal(body.code,this.env.OWNER_ACCESS_CODE))return json({error:'Incorrect Life Tracker access code.'},401);
    if(this.revision()===null){
     if(!validToken(body.legacySession))return json({error:'Initial migration requires your previously linked Life Tracker browser. No existing data has been changed.'},409);
-    const response=await fetch(legacy,{headers:{Authorization:'Bearer '+body.legacySession,Origin:origin},redirect:'error',signal:AbortSignal.timeout(30000)});
+    let response;try{response=await this.env.LEGACY_MIGRATION.fetch(legacy,{headers:{Authorization:'Bearer '+body.legacySession,Origin:origin},redirect:'error'});}catch(e){console.error('Legacy migration request failed:',e.name);return json({error:'Existing cloud service is unavailable. No data has been changed.'},503);}
     if(!response.ok)return json({error:'Could not read the existing tracker. Keep your current connection and retry.'},503);
     const snapshot=await read(response,max);
     if(!validSnapshot(snapshot))return json({error:'Existing cloud snapshot could not be validated.'},409);
     this.ctx.storage.transactionSync(()=>{if(this.revision()===null)this.save(snapshot);});
    }
    return json({session:await this.mint('owner',365*86400000)});
+  }
+  if(path==='/migrate'&&method==='POST'){
+   if(this.revision()!==null)return json({error:'Life Tracker has already been initialized. Sign in with your private access code.'},409);
+   if(!this.rate())return json({error:'Too many attempts; retry in ten minutes.'},429);
+   const body=await read(req,8192);
+   if(!validToken(body.legacySession))return json({error:'Open your previously linked Life Tracker browser.'},401);
+   let response;try{response=await this.env.LEGACY_MIGRATION.fetch(legacy,{headers:{Authorization:'Bearer '+body.legacySession,Origin:origin},redirect:'error'});}catch(e){console.error('Legacy migration request failed:',e.name);return json({error:'Could not connect to existing cloud service. No data has been changed.'},503);}
+   if(!response.ok)return json({error:'Existing session could not be verified. No data has been changed.'},401);
+   const snapshot=await read(response,max);
+   if(!validSnapshot(snapshot))return json({error:'Existing cloud snapshot could not be validated.'},409);
+   const session=randomToken(),hash=await digest(session);
+   const migrated=this.ctx.storage.transactionSync(()=>{if(this.revision()!==null)return false;this.save(snapshot);this.sql.exec('INSERT INTO access VALUES (?,?,?)',hash,'owner',Date.now()+365*86400000);return true;});
+   return migrated?json({session}):json({error:'Migration already completed. Sign in with your private access code.'},409);
   }
   if(path==='/devices/redeem'&&method==='POST'){
    const body=await read(req,8192);if(!validToken(body.code))return json({error:'Invalid pairing code.'},400);
@@ -48,6 +61,6 @@ export class TrackerStore{
    return this.ctx.storage.transactionSync(()=>{const rev=this.revision();if(rev===null||s.revision!==rev)return json({error:'Revision conflict.',revision:rev},409);this.save({revision:rev+1,state:s.state});return json({revision:rev+1});});
   }
   return json({error:'Not found.'},404);
- }catch{return json({error:'Life Tracker request failed. Existing data has not been removed.'},503);}}
+ }catch(e){console.error('Life Tracker request failed:',path,e.name);return json({error:'Life Tracker request failed. Existing data has not been removed.'},503);}}
 }
 export default {async fetch(req,env){if(req.headers.get('Origin')&&req.headers.get('Origin')!==origin)return json({error:'Origin not allowed.'},403);if(req.method==='OPTIONS')return new Response(null,{status:204,headers:cors});if(!env.OWNER_ACCESS_CODE||env.OWNER_ACCESS_CODE.length<12)return json({error:'Life Tracker owner setup required.'},503);return env.TRACKER_STORE.get(env.TRACKER_STORE.idFromName('owner')).fetch(req);}};

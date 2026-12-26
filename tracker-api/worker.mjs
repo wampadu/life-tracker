@@ -60,6 +60,23 @@ export class TrackerStore{
   if(path==='/logout'&&method==='POST'){this.sql.exec('DELETE FROM access WHERE hash=?',hash);return json({ok:true});}
   if(path==='/devices/code'&&method==='POST'&&row.kind==='owner')return json({code:await this.mint('pair',300000)});
   if(path==='/auth/check'&&method==='GET')return row.kind==='owner'?json({ok:true}):json({error:'Owner session required.'},403);
+  if(path==='/bootstrap'&&method==='POST'&&row.kind==='owner'){
+   const body=await read(req,max*3+4096);
+   if(!validState(body.state)||!validState(body.local)||!(body.previous===null||validSnapshot(body.previous)))return json({error:'Invalid initial tracker snapshot.'},400);
+   const copies=[['local',body.local],...(body.previous?[['previous',body.previous]]:[])];
+   if([body.state,...copies.map(x=>x[1])].some(x=>encoder.encode(JSON.stringify(x)).length>max))return json({error:'Initial backup exceeds storage limit.'},413);
+   return this.ctx.storage.transactionSync(()=>{
+    if(this.revision()!==null)return json({error:'Tracker already initialized.',revision:this.revision()},409);
+    this.sql.exec('CREATE TABLE IF NOT EXISTS initial_backups(kind TEXT NOT NULL,i INTEGER NOT NULL,value TEXT NOT NULL,PRIMARY KEY(kind,i))');
+    for(const [kind,value] of copies){const str=JSON.stringify(value);let start=0,i=0;while(start<str.length){let end=Math.min(start+64000,str.length);if(end<str.length&&/[\uD800-\uDBFF]/.test(str[end-1]))end--;this.sql.exec('INSERT INTO initial_backups VALUES (?,?,?)',kind,i++,str.slice(start,end));start=end;}}
+    this.save({revision:1,state:body.state});return json({revision:1});
+   });
+  }
+  if(path==='/bootstrap/backup'&&method==='GET'&&row.kind==='owner'){
+   const kind=new URL(req.url).searchParams.get('kind');if(!['local','previous'].includes(kind))return json({error:'Choose local or previous.'},400);
+   if(!this.sql.exec("SELECT name FROM sqlite_master WHERE type='table' AND name='initial_backups'").toArray().length)return json({error:'Backup not found.'},404);
+   const parts=this.sql.exec('SELECT value FROM initial_backups WHERE kind=? ORDER BY i',kind).toArray();return parts.length?json(JSON.parse(parts.map(x=>x.value).join(''))):json({error:'Backup not found.'},404);
+  }
   if(path==='/life-tracker'&&method==='GET'){const s=this.snapshot();return s?json(s):json({revision:0,state:null});}
   if(path==='/life-tracker'&&method==='PUT'){
    const s=await read(req);if(!validSnapshot(s))return json({error:'Invalid tracker snapshot.'},400);

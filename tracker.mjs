@@ -1891,35 +1891,28 @@ async function trackerAuth(path,payload,token=''){
  if(!response.ok){const error=Error(result.error||'Life Tracker connection unavailable.');error.status=response.status;throw error;}return result;
 }
 let trackerAuthBusy=false;
+function showTrackerSignIn(){
+ openDialog('Connect Life Tracker','<p class="modal-note">Authorize this browser once with your private Life Tracker access code. This is not the widget pairing code. Your existing logs stay unchanged.</p><label for="tracker-access">Life Tracker access code</label><input id="tracker-access" type="password" maxlength="1024" autocomplete="current-password"><div class="setting-actions">'+button('Connect and generate pairing code','tracker-cloud-login','','button primary')+button('Back to settings','settings','','button secondary')+'</div>');
+}
 async function trackerLogin(){
- if(trackerAuthBusy)return;const input=dialog.querySelector('#tracker-access'),code=input?.value||'';if(!code)return toast('Enter your Life Tracker access code.');
- trackerAuthBusy=true;input.value='';setCloudStatus('Connecting to Life Tracker…');
+ if(trackerAuthBusy)return;const input=dialog.querySelector('#tracker-access'),code=input?.value||'';if(!code)return toast('Enter your private Life Tracker access code.');
+ trackerAuthBusy=true;input.value='';
  try{
-  let result;try{result=await trackerAuth('/login',{code});}catch(e){
-   if(e.status!==409)throw e;
-   let legacySession='';try{legacySession=JSON.parse(localStorage.getItem('workspace:session')||'null');}catch{}
-   if(typeof legacySession!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(legacySession))throw e;
-   result=await trackerAuth('/login',{code,legacySession});
-  }
+  const result=await trackerAuth('/login',{code});
   if(typeof result.session!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(result.session))throw Error('Invalid session response.');
-  localStorage.setItem(trackerSessionKey,JSON.stringify(result.session));cloudConflict=null;cloudConnected=false;cloudStatus='Connected to Life Tracker.';settings();queueAI();await syncTrackerCloud();
- }catch(e){setCloudStatus(e.message||'Sign-in failed. Existing entries are safe.');}finally{trackerAuthBusy=false;}
+  localStorage.setItem(trackerSessionKey,JSON.stringify(result.session));
+  cloudConnected=false;cloudStatus='Connected to Life Tracker. Use Sync now to sync your logs.';trackerAuthBusy=false;
+  await trackerPairWidget();
+ }catch(e){toast(e.message||'Sign-in failed. Existing entries are safe.');}finally{trackerAuthBusy=false;}
 }
 async function trackerPairWidget(){
- if(trackerAuthBusy)return;trackerAuthBusy=true;
- let token=trackerSession();
+ if(trackerAuthBusy)return;
+ const token=trackerSession();if(!token){showTrackerSignIn();return;}
+ trackerAuthBusy=true;
  try{
-  if(!token){
-   const legacySession=workspaceSession();
-   if(!legacySession)throw Error('Open Workspace to link this device first, then generate the pairing code.');
-   setCloudStatus('Transferring your existing Life Tracker connection…');
-   const result=await trackerAuth('/migrate',{legacySession});
-   if(typeof result.session!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(result.session))throw Error('Invalid session response.');
-   token=result.session;localStorage.setItem(trackerSessionKey,JSON.stringify(token));cloudConflict=null;cloudConnected=false;cloudStatus='Connected to Life Tracker.';settings();queueAI();await syncTrackerCloud();
-  }
   const {code}=await trackerAuth('/devices/code',null,token);if(!/^[A-Za-z0-9_-]{43}$/.test(code))throw Error('Invalid pairing response.');
-  openDialog('Generate Pairing code','<p class="modal-note">Copy this single-use code into the Life Tracker Android widget app. It expires in five minutes.</p><input id="tracker-widget-code" readonly value="'+esc(code)+'" aria-label="Widget pairing code"><div class="setting-actions">'+button('Copy code','tracker-copy-pair','','button primary')+button('Back to settings','settings','','button secondary')+'</div>');
- }catch(e){setCloudStatus(e.message||'Could not generate pairing code.');toast(e.message||'Could not generate pairing code.');}finally{trackerAuthBusy=false;}
+  openDialog('Generate Pairing code','<p class="modal-note">Copy this single-use code into Widget Bridge. It expires in five minutes.</p><input id="tracker-widget-code" readonly value="'+esc(code)+'" aria-label="Widget pairing code"><div class="setting-actions">'+button('Copy code','tracker-copy-pair','','button primary')+button('Back to settings','settings','','button secondary')+'</div>');
+ }catch(e){if(e.status===401){localStorage.removeItem(trackerSessionKey);showTrackerSignIn();}else toast(e.message||'Could not generate pairing code.');}finally{trackerAuthBusy=false;}
 }
 async function trackerLogout(){
  const token=trackerSession();try{if(token)await trackerAuth('/logout',null,token);}catch{toast('Server sign-out failed; try again.');return;}
@@ -1967,9 +1960,17 @@ async function syncTrackerCloud(choice=''){
      if(syncSession()!==token)return;
      if(!Number.isInteger(remote.revision)||remote.revision<0||(remote.state!==null&&!validState(remote.state)))throw Error('Invalid cloud response');
      const local=localTrackerSnapshot(),base=cloudBaseline();
-     let merged=local;
-     if(remote.state){
-       const result=mergeTrackerStates(base&&base.revision<=remote.revision?base.state:newState(),local,remote.state,choice);
+     let merged=local,source=remote;
+     // First independent sync preserves the previous cloud snapshot. Pairing never invokes this path.
+     if(token===trackerSession()&&remote.state===null&&workspaceSession()){
+       try{
+         const previous=await cloudRequest(workspaceSession(),'GET');
+         if(!Number.isInteger(previous.revision)||previous.revision<0||(previous.state!==null&&!validState(previous.state)))throw Error('Invalid previous cloud snapshot');
+         source=previous;
+       }catch(e){cloudConnected=false;setCloudStatus('Pairing is independent. Previous cloud history could not be read; sync paused to protect your logs.');return;}
+     }
+     if(source.state){
+       const result=mergeTrackerStates(base&&base.revision<=source.revision?base.state:newState(),local,source.state,choice);
        if(result.conflicts.length&&!choice){cloudConnected=false;cloudConflict=result.conflicts;setCloudStatus('Sync paused: '+result.conflicts.length+' overlapping changes. Choose which version to keep. Your data is safe on both devices.');return;}
        merged=result.state;
      }

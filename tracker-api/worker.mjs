@@ -6,6 +6,18 @@ const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:
 const digest=async t=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',encoder.encode(t))),n=>n.toString(16).padStart(2,'0')).join('');
 function randomToken(){return btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');}
 async function equal(a,b){if(typeof a!=='string'||a.length>1024)return false;const key=await crypto.subtle.importKey('raw',encoder.encode(b),{name:'HMAC',hash:'SHA-256'},false,['sign','verify']);return crypto.subtle.verify('HMAC',key,await crypto.subtle.sign('HMAC',key,encoder.encode(b)),encoder.encode(a));}
+async function readLegacy(env,session){
+ const options={method:'GET',headers:{Authorization:'Bearer '+session,Origin:origin},redirect:'manual'};
+ // Prefer the same-account service binding; use the public worker endpoint if the binding is missing or unavailable.
+ try{
+  if(env.LEGACY_MIGRATION){
+   const response=await env.LEGACY_MIGRATION.fetch(legacy,options);
+   if(response.ok||[401,403].includes(response.status))return response;
+   await response.body?.cancel();
+  }
+ }catch(e){console.error('Legacy binding unavailable:',e.name);}
+ return fetch(legacy,{...options,signal:AbortSignal.timeout(25000)});
+}
 async function read(req,limit=max){if(!req.body)throw Error('missing body');const reader=req.body.getReader(),dec=new TextDecoder();let n=0,s='';try{while(true){const {done,value}=await reader.read();if(done)break;n+=value.byteLength;if(n>limit){await reader.cancel();throw Error('too large');}s+=dec.decode(value,{stream:true});}return JSON.parse(s+dec.decode());}finally{reader.releaseLock();}}
 function validSnapshot(x){return x&&Number.isSafeInteger(x.revision)&&x.revision>=0&&x.revision<Number.MAX_SAFE_INTEGER&&validState(x.state);}
 export class TrackerStore{
@@ -22,7 +34,7 @@ export class TrackerStore{
    if(!await equal(body.code,this.env.OWNER_ACCESS_CODE))return json({error:'Incorrect Life Tracker access code.'},401);
    if(this.revision()===null){
     if(!validToken(body.legacySession))return json({error:'Initial migration requires your previously linked Life Tracker browser. No existing data has been changed.'},409);
-    let response;try{response=await this.env.LEGACY_MIGRATION.fetch(legacy,{headers:{Authorization:'Bearer '+body.legacySession,Origin:origin},redirect:'error'});}catch(e){console.error('Legacy migration request failed:',e.name);return json({error:'Existing cloud service is unavailable. No data has been changed.'},503);}
+    let response;try{response=await readLegacy(this.env,body.legacySession);}catch(e){console.error('Legacy migration request failed:',e.name);return json({error:'Existing cloud service is unavailable. No data has been changed.'},503);}
     if(!response.ok)return json({error:'Could not read the existing tracker. Keep your current connection and retry.'},503);
     const snapshot=await read(response,max);
     if(!validSnapshot(snapshot))return json({error:'Existing cloud snapshot could not be validated.'},409);
@@ -35,7 +47,7 @@ export class TrackerStore{
    if(!this.rate())return json({error:'Too many attempts; retry in ten minutes.'},429);
    const body=await read(req,8192);
    if(!validToken(body.legacySession))return json({error:'Open your previously linked Life Tracker browser.'},401);
-   let response;try{response=await this.env.LEGACY_MIGRATION.fetch(legacy,{headers:{Authorization:'Bearer '+body.legacySession,Origin:origin},redirect:'error'});}catch(e){console.error('Legacy migration request failed:',e.name);return json({error:'Could not connect to existing cloud service. No data has been changed.'},503);}
+   let response;try{response=await readLegacy(this.env,body.legacySession);}catch(e){console.error('Legacy migration request failed:',e.name);return json({error:'Could not connect to existing cloud service. No data has been changed.'},503);}
    if(!response.ok)return json({error:'Existing session could not be verified. No data has been changed.'},401);
    const snapshot=await read(response,max);
    if(!validSnapshot(snapshot))return json({error:'Existing cloud snapshot could not be validated.'},409);

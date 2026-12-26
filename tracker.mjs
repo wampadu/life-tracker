@@ -1880,7 +1880,7 @@ function setCloudStatus(message){cloudStatus=message;const el=dialog.querySelect
 function trackerSyncControls(){
  const linked=Boolean(trackerSession());
  const message=cloudStatus||(linked?'Private Life Tracker connection available.':'Sign in to Life Tracker to connect your devices.');
- return '<h3 class="section-divider">Life Tracker sync</h3><p class="modal-note" data-cloud-status role="status">'+esc(message+(linked&&!cloudConnected?lastCloudSync():''))+'</p>'+(!linked?'<label for="tracker-access">Life Tracker access code</label><input id="tracker-access" type="password" maxlength="1024" autocomplete="current-password"><p class="modal-note">First sign-in copies your existing cloud history from the previously linked browser. Future sync does not require PowerNet.</p><div class="setting-actions">'+button('Sign in','tracker-cloud-login','','button primary')+'</div>':'<div class="setting-actions">'+button('Sync now','tracker-cloud-sync','','button secondary')+button('Link home-screen widget','tracker-pair-widget','','button secondary')+button('Sign out','tracker-cloud-logout','','button secondary')+'</div>')+'<div data-cloud-conflict '+(cloudConflict?'':'hidden')+'><p class="modal-note">Both devices changed some of the same fields. Other changes will be combined automatically. Choose which version to keep for overlapping changes.</p><div class="setting-actions">'+button('Keep this device','tracker-cloud-local','','button secondary')+button('Keep cloud version','tracker-cloud-remote','','button secondary')+'</div></div>';
+ return '<h3 class="section-divider">Life Tracker sync</h3><p class="modal-note" data-cloud-status role="status">'+esc(message+(linked&&!cloudConnected?lastCloudSync():''))+'</p>'+(!linked?'<label for="tracker-access">Life Tracker access code</label><input id="tracker-access" type="password" maxlength="1024" autocomplete="current-password"><p class="modal-note">On your previously linked browser, tap Link home-screen widget to transfer your existing connection automatically and generate a pairing code. The access code is only needed for recovery or a new browser.</p><div class="setting-actions">'+button('Link home-screen widget','tracker-pair-widget','','button primary')+button('Sign in with access code','tracker-cloud-login','','button secondary')+'</div>':'<div class="setting-actions">'+button('Sync now','tracker-cloud-sync','','button secondary')+button('Link home-screen widget','tracker-pair-widget','','button secondary')+button('Sign out','tracker-cloud-logout','','button secondary')+'</div>')+'<div data-cloud-conflict '+(cloudConflict?'':'hidden')+'><p class="modal-note">Both devices changed some of the same fields. Other changes will be combined automatically. Choose which version to keep for overlapping changes.</p><div class="setting-actions">'+button('Keep this device','tracker-cloud-local','','button secondary')+button('Keep cloud version','tracker-cloud-remote','','button secondary')+'</div></div>';
 }
 async function trackerAuth(path,payload,token=''){
  const response=await fetch(trackerApi+path,{method:'POST',headers:{...(token?{Authorization:'Bearer '+token}:{}),...(payload?{'Content-Type':'application/json'}:{})},...(payload?{body:JSON.stringify(payload)}:{}),cache:'no-store',credentials:'omit',signal:AbortSignal.timeout(40000)});
@@ -1903,10 +1903,20 @@ async function trackerLogin(){
  }catch(e){setCloudStatus(e.message||'Sign-in failed. Existing entries are safe.');}finally{trackerAuthBusy=false;}
 }
 async function trackerPairWidget(){
- const token=trackerSession();if(!token)return toast('Sign in first.');
- try{const {code}=await trackerAuth('/devices/code',null,token);if(!/^[A-Za-z0-9_-]{43}$/.test(code))throw Error('Invalid pairing response.');
+ if(trackerAuthBusy)return;trackerAuthBusy=true;
+ let token=trackerSession();
+ try{
+  if(!token){
+   let legacySession='';try{legacySession=JSON.parse(localStorage.getItem('workspace:session')||'null');}catch{}
+   if(typeof legacySession!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(legacySession))throw Error('No existing connection found. Sign in using your private access code first.');
+   setCloudStatus('Transferring your existing Life Tracker connection…');
+   const result=await trackerAuth('/migrate',{legacySession});
+   if(typeof result.session!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(result.session))throw Error('Invalid session response.');
+   token=result.session;localStorage.setItem(trackerSessionKey,JSON.stringify(token));cloudConflict=null;cloudConnected=false;cloudStatus='Connected to Life Tracker.';settings();queueAI();await syncTrackerCloud();
+  }
+  const {code}=await trackerAuth('/devices/code',null,token);if(!/^[A-Za-z0-9_-]{43}$/.test(code))throw Error('Invalid pairing response.');
   openDialog('Link home-screen widget','<p class="modal-note">Copy this single-use code into the Life Tracker Android widget app. It expires in five minutes.</p><input id="tracker-widget-code" readonly value="'+esc(code)+'" aria-label="Widget pairing code"><div class="setting-actions">'+button('Copy code','tracker-copy-pair','','button primary')+button('Back to settings','settings','','button secondary')+'</div>');
- }catch(e){toast(e.message||'Could not generate pairing code.');}
+ }catch(e){setCloudStatus(e.message||'Could not generate pairing code.');toast(e.message||'Could not generate pairing code.');}finally{trackerAuthBusy=false;}
 }
 async function trackerLogout(){
  const token=trackerSession();try{if(token)await trackerAuth('/logout',null,token);}catch{toast('Server sign-out failed; try again.');return;}

@@ -23,10 +23,10 @@ public class MainActivity extends Activity {
   text("Widget Bridge",28);text("Life Tracker · Daily goals + ongoing notes",16);status=text(Vault.status(this).isEmpty()&&LifeTracker.linked(this)?LifeTracker.lastSync(this):Vault.status(this),13);
   appearance();
   if(!LifeTracker.linked(this)){
-   text("1. Open PowerNet on a device already connected.\n2. Select Link device and generate a one-time code.\n3. Paste that code below. The code expires after five minutes.",15);
+   text("1. Open Life Tracker and sign in.\n2. Open Settings and select Link home-screen widget.\n3. Paste the one-time code below. It expires after five minutes.",15);
    EditText code=new EditText(this);code.setHint("One-time pairing code");code.setSingleLine(true);code.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);root.addView(code);
    button("Connect Life Tracker",()->{String value=code.getText().toString().trim();run("Connecting…",()->{LifeTracker.pair(this,value);LifeTracker.refresh(this);BridgeWork.schedule(this);},null);});
-   button("Open PowerNet",()->open("https://wampadu.github.io/workspace/"));return;
+   button("Open Life Tracker",()->open("https://wampadu.github.io/life-tracker/"));return;
   }
   JSONObject snap=LifeTracker.cached(this);JSONArray rows=snap.optJSONArray("rows");
   text("Daily goals",21);text(snap.optString("date",LifeTracker.today())+" · "+snap.optInt("done")+" complete",13);
@@ -34,7 +34,7 @@ public class MainActivity extends Activity {
   button("Add goal",this::addGoal);renderNotes(snap);button("Refresh",this::refresh);
   button("Add widget to Home screen",()->{AppWidgetManager m=AppWidgetManager.getInstance(this);if(m.isRequestPinAppWidgetSupported())m.requestPinAppWidget(new ComponentName(this,GoalWidget.class),null,null);else Toast.makeText(this,"Long-press your Home screen and choose Widgets → Widget Bridge.",Toast.LENGTH_LONG).show();});
   button("Open Life Tracker website",()->open(LifeTracker.SITE));
-  button("Relink this app",()->new AlertDialog.Builder(this).setMessage("Reconnect this widget using a new PowerNet pairing code? Your website data stays unchanged.").setPositiveButton("Relink",(d,w)->run("Disconnecting…",()->LifeTracker.unlink(this),null)).setNegativeButton("Cancel",null).show());
+  button("Relink this app",()->new AlertDialog.Builder(this).setMessage("Reconnect this widget using a new Life Tracker pairing code? Your website data stays unchanged.").setPositiveButton("Relink",(d,w)->run("Disconnecting…",()->LifeTracker.unlink(this),null)).setNegativeButton("Cancel",null).show());
   button("Disconnect this app",()->new AlertDialog.Builder(this).setMessage("Remove the connection and cached widget data from this app?").setPositiveButton("Disconnect",(d,w)->run("Disconnecting…",()->LifeTracker.unlink(this),null)).setNegativeButton("Cancel",null).show());
  }
  private void appearance(){

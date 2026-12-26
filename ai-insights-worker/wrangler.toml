@@ -17,5 +17,5 @@ namespace_id = "1001"
 simple = { limit = 8, period = 60 }
 
 [[services]]
-binding = "WORKSPACE_AUTH"
-service = "wendy-workspace-api"
+binding = "TRACKER_AUTH"
+service = "wendy-life-tracker-api"

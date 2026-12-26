@@ -1869,13 +1869,15 @@ const trackerApi='https://wendy-life-tracker-api.wendyampadu.workers.dev';
 const cloudApi=trackerApi+'/life-tracker';
 const trackerSessionKey='life-tracker:session-v1';
 const cloudBaselineKey='life-tracker-cloud-baseline-v1';
+const independentBaselineKey='life-tracker-independent-baseline-v1';
+function activeBaselineKey(){return trackerSession()?independentBaselineKey:cloudBaselineKey;}
 let cloudTimer,cloudBusy=false,cloudConflict=null,cloudStatus='',cloudConnected=false,cloudQueued=false,cloudQueuedChoice='',cloudRetryDelay=2000;
 function lastCloudSync(){const stamp=cloudBaseline()?.syncedAt;return Number.isFinite(stamp)?' · Last synced '+new Date(stamp).toLocaleString('en-CA',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'';}
 function trackerSession(){
   try{const value=JSON.parse(localStorage.getItem(trackerSessionKey)||'null');return typeof value==='string'&&/^[A-Za-z0-9_-]{43}$/.test(value)?value:'';}catch{return '';}
 }
 function localTrackerSnapshot(){try{const x=JSON.parse(localStorage.getItem(storageKey)||'null');if(validState(x))return x;}catch{}return structuredClone(data);}
-function cloudBaseline(){try{const x=JSON.parse(localStorage.getItem(cloudBaselineKey)||'null');if(x&&Number.isInteger(x.revision)&&validState(x.state))return x;}catch{}return null;}
+function cloudBaseline(key=activeBaselineKey()){try{const x=JSON.parse(localStorage.getItem(key)||'null');if(x&&Number.isInteger(x.revision)&&validState(x.state))return x;}catch{}return null;}
 function setCloudStatus(message){cloudStatus=message;const el=dialog.querySelector('[data-cloud-status]');if(el)el.textContent=message+(cloudConnected?'':lastCloudSync());const actions=dialog.querySelector('[data-cloud-conflict]');if(actions)actions.hidden=!cloudConflict;}
 function workspaceSession(){
  try{const value=JSON.parse(localStorage.getItem('workspace:session')||'null');return typeof value==='string'&&/^[A-Za-z0-9_-]{43}$/.test(value)?value:'';}catch{return '';}
@@ -1938,7 +1940,7 @@ function saveCloudResult(merged,revision,localBefore){
  const changed=!sameValue(latest,next),displayChanged=!sameValue(data,next);
  if(!validState(next))throw Error('Invalid merged state');
  if(changed||!localStorage.getItem(storageKey))localStorage.setItem(storageKey,JSON.stringify(next));
- localStorage.setItem(cloudBaselineKey,JSON.stringify({revision,state:merged,syncedAt:Date.now()}));
+ localStorage.setItem(activeBaselineKey(),JSON.stringify({revision,state:merged,syncedAt:Date.now()}));
  data=next;
  if(changed||displayChanged){
    applyColorTheme();
@@ -1961,13 +1963,32 @@ async function syncTrackerCloud(choice=''){
      if(!Number.isInteger(remote.revision)||remote.revision<0||(remote.state!==null&&!validState(remote.state)))throw Error('Invalid cloud response');
      const local=localTrackerSnapshot(),base=cloudBaseline();
      let merged=local,source=remote;
-     // First independent sync preserves the previous cloud snapshot. Pairing never invokes this path.
-     if(token===trackerSession()&&remote.state===null&&workspaceSession()){
-       try{
-         const previous=await cloudRequest(workspaceSession(),'GET');
-         if(!Number.isInteger(previous.revision)||previous.revision<0||(previous.state!==null&&!validState(previous.state)))throw Error('Invalid previous cloud snapshot');
-         source=previous;
-       }catch(e){cloudConnected=false;setCloudStatus('Pairing is independent. Previous cloud history could not be read; sync paused to protect your logs.');return;}
+     // A new independent database can be initialized by the authenticated owner.
+     // Preserve original snapshots before merging; the old service is never written here.
+     if(token===trackerSession()&&remote.state===null){
+       let previous=null,conflicts=0,legacyUnavailable=false;
+       if(workspaceSession()){
+         try{
+           const candidate=await cloudRequest(workspaceSession(),'GET');
+           if(!Number.isInteger(candidate.revision)||candidate.revision<0||(candidate.state!==null&&!validState(candidate.state)))throw Error('Invalid previous cloud snapshot');
+           if(candidate.state)previous=candidate;
+         }catch{legacyUnavailable=true;}
+       }
+       if(previous){
+         const legacyBase=cloudBaseline('life-tracker-cloud-baseline-v1');
+         const result=mergeTrackerStates(legacyBase&&legacyBase.revision<=previous.revision?legacyBase.state:newState(),local,previous.state,'local');
+         merged=result.state;conflicts=result.conflicts.length;
+       }
+       if(!validState(merged)||syncSession()!==token)return;
+       let initialized;
+       try{initialized=await trackerAuth('/bootstrap',{state:merged,local,previous},token);}catch(e){if(e.status===409)continue;throw e;}
+       if(syncSession()!==token)return;
+       if(!Number.isInteger(initialized.revision)||initialized.revision<1)throw Error('Invalid initial revision');
+       const pending=saveCloudResult(merged,initialized.revision,local);
+       cloudConflict=null;cloudConnected=true;cloudRetryDelay=2000;
+       setCloudStatus('Synced with Life Tracker · '+(conflicts?conflicts+' overlapping changes retained from this device; both originals backed up. ':legacyUnavailable?'Previous cloud history remains in its original service. ':'')+new Date().toLocaleString('en-CA',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}));
+       if(pending)scheduleTrackerSync();
+       return;
      }
      if(source.state){
        const result=mergeTrackerStates(base&&base.revision<=source.revision?base.state:newState(),local,source.state,choice);
@@ -2005,7 +2026,7 @@ async function syncTrackerCloud(choice=''){
 window.addEventListener('storage',event=>{
  if(event.key===trackerSessionKey||event.key==='workspace:session'){cloudConflict=null;cloudConnected=false;cloudQueuedChoice='';aiRequest?.controller.abort();aiRequest=null;queueAI();void syncTrackerCloud();}
  if(event.key===aiPrefsKey||event.key===aiCacheKey)queueAI();
- if(event.key===cloudBaselineKey&&!cloudBusy&&event.newValue){const baseline=cloudBaseline();if(baseline?.syncedAt&&sameValue(localTrackerSnapshot(),baseline.state)){cloudConflict=null;cloudConnected=true;setCloudStatus('Synced with Life Tracker · '+new Date(baseline.syncedAt).toLocaleString('en-CA',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}));}}
+ if(event.key===activeBaselineKey()&&!cloudBusy&&event.newValue){const baseline=cloudBaseline();if(baseline?.syncedAt&&sameValue(localTrackerSnapshot(),baseline.state)){cloudConflict=null;cloudConnected=true;setCloudStatus('Synced with Life Tracker · '+new Date(baseline.syncedAt).toLocaleString('en-CA',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}));}}
 });
 window.addEventListener('focus',()=>{if(syncSession())scheduleTrackerSync(0);});
 window.addEventListener('online',()=>{cloudRetryDelay=2000;scheduleTrackerSync(0);});

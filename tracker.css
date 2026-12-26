@@ -483,3 +483,6 @@ html::-webkit-scrollbar,body::-webkit-scrollbar,.log-jump::-webkit-scrollbar{dis
 
 /* Compact, readable AI report formatting. */
 .ai-modal .ai-prose{white-space:normal;line-height:1.6}.ai-prose p{margin:0 0 9px}.ai-prose p:last-child{margin-bottom:0}.ai-prose strong{font-weight:700;color:var(--ink)}.ai-prose .ai-subheading{margin:12px 0 5px}.ai-prose .ai-bullets{margin:5px 0 12px;padding-left:19px;list-style:disc}.ai-prose .ai-bullets:last-child{margin-bottom:0}.ai-prose .ai-bullets li{padding-left:2px;margin:0 0 7px}.ai-prose .ai-bullets li:last-child{margin-bottom:0}
+
+/* Inline widget pairing in the existing Settings dialog. */
+.widget-pairing-panel{background:#f3f3f5;border-radius:9px;padding:12px;margin:0 0 14px;min-width:0;display:grid;gap:8px}.widget-pairing-panel[hidden]{display:none}.widget-pairing-panel label{font-size:.85rem;font-weight:650;color:var(--muted)}.widget-pairing-row{display:flex;align-items:center;gap:8px;min-width:0}.widget-pairing-row input{min-width:0;width:100%;flex:1;padding:8px;border:1px solid var(--line);border-radius:7px;background:var(--surface);font-family:ui-monospace,monospace;font-size:.82rem;color:var(--ink)}.widget-pairing-row .button{flex:none;white-space:nowrap}.widget-pairing-panel small{color:var(--muted);font-size:.76rem;line-height:1.35}

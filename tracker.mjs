@@ -1606,7 +1606,7 @@ document.addEventListener('click', event=>{
     case 'settings': settings(); break;
     case 'tracker-cloud-login': void trackerLogin(); break;
     case 'tracker-pair-widget': void trackerPairWidget(); break;
-    case 'tracker-copy-pair': {const input=dialog.querySelector('#tracker-widget-code');if(input){input.select();navigator.clipboard?.writeText(input.value).then(()=>toast('Code copied.')).catch(()=>toast('Select and copy the code manually.'));}break;}
+    case 'tracker-copy-pair': {const input=dialog.querySelector('#tracker-widget-code'),status=dialog.querySelector('[data-pairing-status]');if(input?.value){input.select();const copied=()=>{if(status)status.textContent='Copied! Paste into Widget Bridge.';toast('Code copied.');};if(navigator.clipboard?.writeText)navigator.clipboard.writeText(input.value).then(copied).catch(()=>{if(status)status.textContent='Select and copy the code manually.';});else if(document.execCommand('copy'))copied();else if(status)status.textContent='Select and copy the code manually.';}break;}
     case 'tracker-cloud-logout': void trackerLogout(); break;
     case 'tracker-cloud-sync': void syncTrackerCloud(); break;
     case 'tracker-cloud-local': void syncTrackerCloud('local'); break;
@@ -1885,7 +1885,7 @@ function workspaceSession(){
 function syncSession(){return trackerSession()||workspaceSession();}
 function trackerSyncControls(){
  const linked=Boolean(syncSession());
- return '<h3 class="section-divider">Cross-device sync</h3><p class="modal-note" data-cloud-status role="status">'+esc((cloudStatus||(linked?'Private connection available.':'Link this browser to sync your logs.'))+(linked&&!cloudConnected?lastCloudSync():''))+'</p><div class="setting-actions">'+button('Sync now','tracker-cloud-sync','','button secondary')+'<a class="button secondary" href="https://wampadu.github.io/workspace/" target="_blank" rel="noopener">Open Workspace to link device</a>'+button('Generate Pairing code','tracker-pair-widget','','button secondary')+'</div><div data-cloud-conflict '+(cloudConflict?'':'hidden')+'><p class="modal-note">Both devices changed some of the same fields. Other changes will be combined automatically. Choose which version to keep for overlapping changes.</p><div class="setting-actions">'+button('Keep this device','tracker-cloud-local','','button secondary')+button('Keep cloud version','tracker-cloud-remote','','button secondary')+'</div></div>';
+ return '<h3 class="section-divider">Cross-device sync</h3><p class="modal-note" data-cloud-status role="status">'+esc((cloudStatus||(linked?'Private connection available.':'Link this browser to sync your logs.'))+(linked&&!cloudConnected?lastCloudSync():''))+'</p><div class="setting-actions">'+button('Sync now','tracker-cloud-sync','','button secondary')+'<a class="button secondary" href="https://wampadu.github.io/workspace/" target="_blank" rel="noopener">Open Workspace to link device</a>'+button('Generate Pairing code','tracker-pair-widget','','button secondary')+'</div><div class="widget-pairing-panel" data-widget-pairing hidden><label for="tracker-widget-code">Widget pairing code</label><div class="widget-pairing-row"><input id="tracker-widget-code" readonly aria-label="Widget pairing code" autocomplete="off" spellcheck="false">'+button('Copy code','tracker-copy-pair','','button secondary')+'</div><small data-pairing-status role="status">Single-use code · expires in five minutes.</small></div><div data-cloud-conflict '+(cloudConflict?'':'hidden')+'><p class="modal-note">Both devices changed some of the same fields. Other changes will be combined automatically. Choose which version to keep for overlapping changes.</p><div class="setting-actions">'+button('Keep this device','tracker-cloud-local','','button secondary')+button('Keep cloud version','tracker-cloud-remote','','button secondary')+'</div></div>';
 }
 async function trackerAuth(path,payload,token=''){
  const response=await fetch(trackerApi+path,{method:'POST',headers:{...(token?{Authorization:'Bearer '+token}:{}),...(payload?{'Content-Type':'application/json'}:{})},...(payload?{body:JSON.stringify(payload)}:{}),cache:'no-store',credentials:'omit',signal:AbortSignal.timeout(40000)});
@@ -1904,7 +1904,7 @@ async function trackerLogin(){
   if(typeof result.session!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(result.session))throw Error('Invalid session response.');
   localStorage.setItem(trackerSessionKey,JSON.stringify(result.session));
   cloudConnected=false;cloudStatus='Connected to Life Tracker. Use Sync now to sync your logs.';trackerAuthBusy=false;
-  await trackerPairWidget();
+  settings();await trackerPairWidget();
  }catch(e){toast(e.message||'Sign-in failed. Existing entries are safe.');}finally{trackerAuthBusy=false;}
 }
 async function trackerPairWidget(){
@@ -1913,7 +1913,13 @@ async function trackerPairWidget(){
  trackerAuthBusy=true;
  try{
   const {code}=await trackerAuth('/devices/code',null,token);if(!/^[A-Za-z0-9_-]{43}$/.test(code))throw Error('Invalid pairing response.');
-  openDialog('Generate Pairing code','<p class="modal-note">Copy this single-use code into Widget Bridge. It expires in five minutes.</p><input id="tracker-widget-code" readonly value="'+esc(code)+'" aria-label="Widget pairing code"><div class="setting-actions">'+button('Copy code','tracker-copy-pair','','button primary')+button('Back to settings','settings','','button secondary')+'</div>');
+  if(!dialog.open)return;
+  const panel=dialog.querySelector('[data-widget-pairing]');
+  if(!panel)return;
+  const input=panel.querySelector('#tracker-widget-code'),status=panel.querySelector('[data-pairing-status]');
+  input.value=code;panel.hidden=false;status.textContent='Single-use code · expires in five minutes.';
+  panel.querySelector('[data-action="tracker-copy-pair"]').disabled=false;
+  setTimeout(()=>{if(!panel.isConnected||input.value!==code)return;input.value='';status.textContent='Code expired. Generate a new pairing code.';panel.querySelector('[data-action="tracker-copy-pair"]').disabled=true;},300000);
  }catch(e){if(e.status===401){localStorage.removeItem(trackerSessionKey);showTrackerSignIn();}else toast(e.message||'Could not generate pairing code.');}finally{trackerAuthBusy=false;}
 }
 async function trackerLogout(){

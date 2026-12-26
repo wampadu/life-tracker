@@ -1,5 +1,5 @@
 const ORIGIN='https://wampadu.github.io';
-const AUTH='https://wendy-workspace-api.wendyampadu.workers.dev/life-tracker';
+const AUTH='https://wendy-life-tracker-api.wendyampadu.workers.dev/auth/check';
 const GOOGLE='https://generativelanguage.googleapis.com/v1beta';
 const keys=['summary','achievements','time','journal','habits','goals','improvement','recommendations'];
 const reportSchema={type:'OBJECT',properties:Object.fromEntries(keys.map(k=>[k,{type:'STRING'}])),required:keys,propertyOrdering:keys};
@@ -16,8 +16,8 @@ export default {async fetch(request,env){
   if(!/^Bearer [A-Za-z0-9_-]{43}$/.test(token))return json({error:'Sign in required'},401);
   if(!env.GEMINI_API_KEY||!env.GEMINI_MODEL)return json({error:'AI service not configured'},503);
   let auth;const authOptions={method:'GET',headers:{Authorization:token,Origin:ORIGIN}};
-  try{auth=await env.WORKSPACE_AUTH.fetch(AUTH,authOptions);}
-  catch{try{auth=await fetch(AUTH,{...authOptions,redirect:'manual'});}catch{return json({error:'Workspace authentication service unavailable'},503);}}
+  try{auth=await env.TRACKER_AUTH.fetch(AUTH,authOptions);}
+  catch{try{auth=await fetch(AUTH,{...authOptions,redirect:'manual'});}catch{return json({error:'Life Tracker authentication service unavailable'},503);}}
   // Never accept a redirect or an unauthenticated response. Both paths validate the same session.
   if(!auth.ok){await auth.body?.cancel();return json({error:'Session verification failed'},auth.status===401?401:503);}
   await auth.body?.cancel();

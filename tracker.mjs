@@ -1275,15 +1275,15 @@ dialog.addEventListener('toggle',event=>{const id=event.target.dataset?.aiSectio
 function queueAI(delay=250){clearTimeout(aiTimer);if(!aiPeriod()||!aiDialogActive()){aiRequest?.controller.abort();aiRequest=null;return;}aiTimer=setTimeout(()=>void refreshAI(),delay);}
 async function refreshAI(){
  const p=aiPeriod(),target=aiDialogActive()?dialog.querySelector('[data-ai-report]'):null;if(!p||!target)return;
- const prefs=aiPrefs(),token=workspaceSession();
+ const prefs=aiPrefs(),token=trackerSession();
  if(!prefs.enabled){aiPaint(null,'AI insights are off in Settings.');return;}
- if(!token){aiPaint(null,'Link this device to PowerNet to enable private AI insights.');return;}
+ if(!token){aiPaint(null,'Sign in to Life Tracker to enable private AI insights.');return;}
  if(!p.end){aiPaint(null,'This period has not started yet.');return;}
  const payload=aiPayload(p,prefs);
  if(!payload.days.length&&!payload.goals.length&&!payload.annualGoals.length&&!payload.currentOngoingNotes){aiPaint(null,'No records yet for this period. Your summary will appear automatically after you log activity.');return;}
  let digest,owner;const raw=JSON.stringify(payload);
  try{[digest,owner]=await Promise.all([aiDigest(raw),aiDigest(token)]);}catch{aiPaint(null,'AI insights require a secure browser connection.');return;}
- if(!aiDialogActive()||aiPeriod()?.period!==p.period||workspaceSession()!==token||JSON.stringify(aiPrefs())!==JSON.stringify(prefs))return;
+ if(!aiDialogActive()||aiPeriod()?.period!==p.period||trackerSession()!==token||JSON.stringify(aiPrefs())!==JSON.stringify(prefs))return;
  const key=owner+':'+p.period;
  if(aiViewKey!==key){aiViewKey=key;aiOpen.clear();}
  const cache=aiRead(aiCacheKey,{}),saved=cache[key],now=Date.now();
@@ -1301,7 +1301,7 @@ async function refreshAI(){
   if(!response.ok){const result=await response.json().catch(()=>({}));const err=Error(typeof result.error==='string'?result.error:'AI service unavailable');err.aiStatus=response.status;throw err;}
   const result=await response.json(),report=result.report;
   if(!report||!['summary',...aiSections.map(x=>x[0])].every(k=>typeof report[k]==='string'&&report[k].length>0&&report[k].length<=18000))throw Error('Invalid summary');
-  if(aiRequest!==request||workspaceSession()!==token||JSON.stringify(aiPrefs())!==JSON.stringify(prefs))return;
+  if(aiRequest!==request||trackerSession()!==token||JSON.stringify(aiPrefs())!==JSON.stringify(prefs))return;
   const next=aiRead(aiCacheKey,{});next[key]={digest,report,at:Date.now()};
   const entries=Object.entries(next).sort((a,b)=>b[1].at-a[1].at).slice(0,24);try{localStorage.setItem(aiCacheKey,JSON.stringify(Object.fromEntries(entries)));}catch{}
   if(aiPeriod()?.period===p.period)aiPaint(report,'Updated '+new Date().toLocaleString('en-CA')+(payload.coverage.truncatedFields?' · Some long notes were shortened for analysis.':''));
@@ -1492,7 +1492,7 @@ function editStep(goalId,id) {
 }
 function settings() {
   openDialog('Settings & backup',`<p class="modal-note">${storageError?'Storage needs attention. Export a backup to keep this session’s entries.':'Your entries are stored in this browser. Use a backup to copy them to another device or restore them later.'}</p>
-    ${workspaceSyncControls()}${aiSettings()}${themePicker()}<div class="setting-actions">${button('Customize Daily log','customize-log','settings')}${button('Export backup','backup','download')}${button('Import historical data','import-history','download')}<label class="button secondary upload-button">${icon('plus',17)}<span>Restore backup</span><input id="restore-file" type="file" accept=".json,application/json"></label></div>`);
+    ${trackerSyncControls()}${aiSettings()}${themePicker()}<div class="setting-actions">${button('Customize Daily log','customize-log','settings')}${button('Export backup','backup','download')}${button('Import historical data','import-history','download')}<label class="button secondary upload-button">${icon('plus',17)}<span>Restore backup</span><input id="restore-file" type="file" accept=".json,application/json"></label></div>`);
 }
 function historicalImport() {
   openDialog('Import historical data',`<p class="modal-note">Import a Life Tracker history JSON file or paste history JSON. Existing entries, banner, goals and meal connections are preserved. Only missing fields are filled.</p>
@@ -1604,6 +1604,10 @@ document.addEventListener('click', event=>{
       if (save()) toast('Check-in saved.');
       render(); break;
     case 'settings': settings(); break;
+    case 'tracker-cloud-login': void trackerLogin(); break;
+    case 'tracker-pair-widget': void trackerPairWidget(); break;
+    case 'tracker-copy-pair': {const input=dialog.querySelector('#tracker-widget-code');if(input){input.select();navigator.clipboard?.writeText(input.value).then(()=>toast('Code copied.')).catch(()=>toast('Select and copy the code manually.'));}break;}
+    case 'tracker-cloud-logout': void trackerLogout(); break;
     case 'tracker-cloud-sync': void syncTrackerCloud(); break;
     case 'tracker-cloud-local': void syncTrackerCloud('local'); break;
     case 'tracker-cloud-remote': void syncTrackerCloud('remote'); break;
@@ -1861,22 +1865,56 @@ window.addEventListener('storage', event=>{
   } catch { storageError=true; }
 });
 
-const cloudApi='https://wendy-workspace-api.wendyampadu.workers.dev/life-tracker';
+const trackerApi='https://wendy-life-tracker-api.wendyampadu.workers.dev';
+const cloudApi=trackerApi+'/life-tracker';
+const trackerSessionKey='life-tracker:session-v1';
 const cloudBaselineKey='life-tracker-cloud-baseline-v1';
 let cloudTimer,cloudBusy=false,cloudConflict=null,cloudStatus='',cloudConnected=false,cloudQueued=false,cloudQueuedChoice='',cloudRetryDelay=2000;
 function lastCloudSync(){const stamp=cloudBaseline()?.syncedAt;return Number.isFinite(stamp)?' · Last synced '+new Date(stamp).toLocaleString('en-CA',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'';}
-function workspaceSession(){
-  try{const value=JSON.parse(localStorage.getItem('workspace:session')||'null');return typeof value==='string'&&/^[A-Za-z0-9_-]{43}$/.test(value)?value:'';}catch{return '';}
+function trackerSession(){
+  try{const value=JSON.parse(localStorage.getItem(trackerSessionKey)||'null');return typeof value==='string'&&/^[A-Za-z0-9_-]{43}$/.test(value)?value:'';}catch{return '';}
 }
 function localTrackerSnapshot(){try{const x=JSON.parse(localStorage.getItem(storageKey)||'null');if(validState(x))return x;}catch{}return structuredClone(data);}
 function cloudBaseline(){try{const x=JSON.parse(localStorage.getItem(cloudBaselineKey)||'null');if(x&&Number.isInteger(x.revision)&&validState(x.state))return x;}catch{}return null;}
 function setCloudStatus(message){cloudStatus=message;const el=dialog.querySelector('[data-cloud-status]');if(el)el.textContent=message+(cloudConnected?'':lastCloudSync());const actions=dialog.querySelector('[data-cloud-conflict]');if(actions)actions.hidden=!cloudConflict;}
-function workspaceSyncControls(){
- const linked=Boolean(workspaceSession());
- return '<h3 class="section-divider">Cross-device sync</h3><p class="modal-note" data-cloud-status role="status">'+esc((cloudStatus||(linked?'Private Workspace connection available.':'Link this browser to your existing Workspace account to sync your logs.'))+(linked&&!cloudConnected?lastCloudSync():''))+'</p><div class="setting-actions">'+button('Sync now','tracker-cloud-sync','','button secondary')+'<a class="button secondary" href="https://wampadu.github.io/workspace/" target="_blank" rel="noopener">Open Workspace to link device</a></div><div data-cloud-conflict '+(cloudConflict?'':'hidden')+'><p class="modal-note">Both devices changed some of the same fields. Other changes will be combined automatically. Choose which version to keep for overlapping changes.</p><div class="setting-actions">'+button('Keep this device','tracker-cloud-local','','button secondary')+button('Keep cloud version','tracker-cloud-remote','','button secondary')+'</div></div>';
+function trackerSyncControls(){
+ const linked=Boolean(trackerSession());
+ const message=cloudStatus||(linked?'Private Life Tracker connection available.':'Sign in to Life Tracker to connect your devices.');
+ return '<h3 class="section-divider">Life Tracker sync</h3><p class="modal-note" data-cloud-status role="status">'+esc(message+(linked&&!cloudConnected?lastCloudSync():''))+'</p>'+(!linked?'<label for="tracker-access">Life Tracker access code</label><input id="tracker-access" type="password" maxlength="1024" autocomplete="current-password"><p class="modal-note">First sign-in copies your existing cloud history from the previously linked browser. Future sync does not require PowerNet.</p><div class="setting-actions">'+button('Sign in','tracker-cloud-login','','button primary')+'</div>':'<div class="setting-actions">'+button('Sync now','tracker-cloud-sync','','button secondary')+button('Link home-screen widget','tracker-pair-widget','','button secondary')+button('Sign out','tracker-cloud-logout','','button secondary')+'</div>')+'<div data-cloud-conflict '+(cloudConflict?'':'hidden')+'><p class="modal-note">Both devices changed some of the same fields. Other changes will be combined automatically. Choose which version to keep for overlapping changes.</p><div class="setting-actions">'+button('Keep this device','tracker-cloud-local','','button secondary')+button('Keep cloud version','tracker-cloud-remote','','button secondary')+'</div></div>';
 }
+async function trackerAuth(path,payload,token=''){
+ const response=await fetch(trackerApi+path,{method:'POST',headers:{...(token?{Authorization:'Bearer '+token}:{}),...(payload?{'Content-Type':'application/json'}:{})},...(payload?{body:JSON.stringify(payload)}:{}),cache:'no-store',credentials:'omit',signal:AbortSignal.timeout(40000)});
+ const result=await response.json().catch(()=>({}));
+ if(!response.ok){const error=Error(result.error||'Life Tracker connection unavailable.');error.status=response.status;throw error;}return result;
+}
+let trackerAuthBusy=false;
+async function trackerLogin(){
+ if(trackerAuthBusy)return;const input=dialog.querySelector('#tracker-access'),code=input?.value||'';if(!code)return toast('Enter your Life Tracker access code.');
+ trackerAuthBusy=true;input.value='';setCloudStatus('Connecting to Life Tracker…');
+ try{
+  let result;try{result=await trackerAuth('/login',{code});}catch(e){
+   if(e.status!==409)throw e;
+   let legacySession='';try{legacySession=JSON.parse(localStorage.getItem('workspace:session')||'null');}catch{}
+   if(typeof legacySession!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(legacySession))throw e;
+   result=await trackerAuth('/login',{code,legacySession});
+  }
+  if(typeof result.session!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(result.session))throw Error('Invalid session response.');
+  localStorage.setItem(trackerSessionKey,JSON.stringify(result.session));cloudConflict=null;cloudConnected=false;cloudStatus='Connected to Life Tracker.';settings();queueAI();await syncTrackerCloud();
+ }catch(e){setCloudStatus(e.message||'Sign-in failed. Existing entries are safe.');}finally{trackerAuthBusy=false;}
+}
+async function trackerPairWidget(){
+ const token=trackerSession();if(!token)return toast('Sign in first.');
+ try{const {code}=await trackerAuth('/devices/code',null,token);if(!/^[A-Za-z0-9_-]{43}$/.test(code))throw Error('Invalid pairing response.');
+  openDialog('Link home-screen widget','<p class="modal-note">Copy this single-use code into the Life Tracker Android widget app. It expires in five minutes.</p><input id="tracker-widget-code" readonly value="'+esc(code)+'" aria-label="Widget pairing code"><div class="setting-actions">'+button('Copy code','tracker-copy-pair','','button primary')+button('Back to settings','settings','','button secondary')+'</div>');
+ }catch(e){toast(e.message||'Could not generate pairing code.');}
+}
+async function trackerLogout(){
+ const token=trackerSession();try{if(token)await trackerAuth('/logout',null,token);}catch{toast('Server sign-out failed; try again.');return;}
+ localStorage.removeItem(trackerSessionKey);cloudConnected=false;cloudConflict=null;cloudStatus='Signed out. Local data remains on this device.';clearTimeout(cloudTimer);aiRequest?.controller.abort();aiRequest=null;settings();
+}
+
 function scheduleTrackerSync(delay=350){
- if(!workspaceSession())return;
+ if(!trackerSession())return;
  clearTimeout(cloudTimer);cloudTimer=setTimeout(()=>void syncTrackerCloud(),delay);
 }
 function retryTrackerSync(){
@@ -1906,14 +1944,14 @@ function saveCloudResult(merged,revision,localBefore){
 }
 async function syncTrackerCloud(choice=''){
  if(cloudBusy){cloudQueued=true;if(choice)cloudQueuedChoice=choice;return;}
- const token=workspaceSession();if(!token){setCloudStatus('Not connected. Open Workspace and link this device first. Your local entries are safe.');return;}
+ const token=trackerSession();if(!token){setCloudStatus('Not connected. Sign in to Life Tracker in Settings. Your local entries are safe.');return;}
  clearTimeout(cloudTimer);cloudBusy=true;
  try{
    const work=async()=>{
-    setCloudStatus('Syncing securely with PowerNet…');
+    setCloudStatus('Syncing securely with Life Tracker…');
     for(let attempt=0;attempt<3;attempt++){
      const remote=await cloudRequest(token,'GET');
-     if(workspaceSession()!==token)return;
+     if(trackerSession()!==token)return;
      if(!Number.isInteger(remote.revision)||remote.revision<0||(remote.state!==null&&!validState(remote.state)))throw Error('Invalid cloud response');
      const local=localTrackerSnapshot(),base=cloudBaseline();
      let merged=local;
@@ -1928,11 +1966,11 @@ async function syncTrackerCloud(choice=''){
        try{const result=await cloudRequest(token,'PUT',{state:merged,revision});revision=result.revision;}
        catch(e){if(e.status===409)continue;throw e;}
      }
-     if(workspaceSession()!==token)return;
+     if(trackerSession()!==token)return;
      if(!Number.isInteger(revision)||revision<0)throw Error('Invalid cloud revision');
      const pending=saveCloudResult(merged,revision,local);
      cloudConflict=null;cloudConnected=true;cloudRetryDelay=2000;
-     setCloudStatus('Synced with PowerNet · '+new Date().toLocaleString('en-CA',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}));
+     setCloudStatus('Synced with Life Tracker · '+new Date().toLocaleString('en-CA',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}));
      if(pending)scheduleTrackerSync();
      return;
     }
@@ -1942,29 +1980,29 @@ async function syncTrackerCloud(choice=''){
    else await work();
  }catch(e){
     cloudConnected=false;
-    const message=e.status===401?'Workspace session expired. Link this device again.':e.status===404?'Cloud sync service is not available yet.':e.status===413?'Cloud storage limit reached. Export a backup; no local data was deleted.':'Cloud sync temporarily unavailable. Local entries are saved.';
+    const message=e.status===401?'Life Tracker session expired. Sign in again.':e.status===404?'Cloud sync service is not available yet.':e.status===413?'Cloud storage limit reached. Export a backup; no local data was deleted.':'Cloud sync temporarily unavailable. Local entries are saved.';
     setCloudStatus(message);
     if(![401,403,404,413].includes(e.status))retryTrackerSync();
  }finally{
    cloudBusy=false;
-   if(cloudQueued){const queuedChoice=cloudQueuedChoice;cloudQueued=false;cloudQueuedChoice='';if(queuedChoice&&workspaceSession()===token){clearTimeout(cloudTimer);cloudTimer=setTimeout(()=>void syncTrackerCloud(queuedChoice),1000);}else scheduleTrackerSync(1000);}
+   if(cloudQueued){const queuedChoice=cloudQueuedChoice;cloudQueued=false;cloudQueuedChoice='';if(queuedChoice&&trackerSession()===token){clearTimeout(cloudTimer);cloudTimer=setTimeout(()=>void syncTrackerCloud(queuedChoice),1000);}else scheduleTrackerSync(1000);}
  }
 }
 window.addEventListener('storage',event=>{
- if(event.key==='workspace:session'){cloudConflict=null;cloudConnected=false;cloudQueuedChoice='';aiRequest?.controller.abort();aiRequest=null;queueAI();void syncTrackerCloud();}
+ if(event.key===trackerSessionKey){cloudConflict=null;cloudConnected=false;cloudQueuedChoice='';aiRequest?.controller.abort();aiRequest=null;queueAI();void syncTrackerCloud();}
  if(event.key===aiPrefsKey||event.key===aiCacheKey)queueAI();
- if(event.key===cloudBaselineKey&&!cloudBusy&&event.newValue){const baseline=cloudBaseline();if(baseline?.syncedAt&&sameValue(localTrackerSnapshot(),baseline.state)){cloudConflict=null;cloudConnected=true;setCloudStatus('Synced with PowerNet · '+new Date(baseline.syncedAt).toLocaleString('en-CA',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}));}}
+ if(event.key===cloudBaselineKey&&!cloudBusy&&event.newValue){const baseline=cloudBaseline();if(baseline?.syncedAt&&sameValue(localTrackerSnapshot(),baseline.state)){cloudConflict=null;cloudConnected=true;setCloudStatus('Synced with Life Tracker · '+new Date(baseline.syncedAt).toLocaleString('en-CA',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}));}}
 });
-window.addEventListener('focus',()=>{if(workspaceSession())scheduleTrackerSync(0);});
+window.addEventListener('focus',()=>{if(trackerSession())scheduleTrackerSync(0);});
 window.addEventListener('online',()=>{cloudRetryDelay=2000;scheduleTrackerSync(0);});
 window.addEventListener('pageshow',()=>scheduleTrackerSync(0));
 window.addEventListener('message',event=>{if(window.parent!==window&&event.source===window.parent&&event.origin===location.origin&&event.data?.type==='workspace:tracker-refresh'){scheduleTrackerSync(0);requestFitnessSync();}});
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&workspaceSession())scheduleTrackerSync(0);});
-setInterval(()=>{if(!document.hidden&&workspaceSession()&&!cloudBusy&&!cloudConflict)void syncTrackerCloud();},15000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&trackerSession())scheduleTrackerSync(0);});
+setInterval(()=>{if(!document.hidden&&trackerSession()&&!cloudBusy&&!cloudConflict)void syncTrackerCloud();},15000);
 
 render();
 requestFitnessSync();
-if(workspaceSession())void syncTrackerCloud();
+if(trackerSession())void syncTrackerCloud();
 
 
 if (location.hash==='#journal') requestAnimationFrame(()=>jumpTo('log-journal'));

@@ -10,17 +10,17 @@ import java.util.*;
 
 final class LifeTracker {
  static final String SITE="https://wampadu.github.io/life-tracker/#goals";
- private static final String API="https://wendy-workspace-api.wendyampadu.workers.dev";
+ private static final String API="https://wendy-life-tracker-api.wendyampadu.workers.dev";
  static final Object LOCK=new Object();
  static String today(){return LocalDate.now(ZoneId.of("America/Toronto")).toString();}
  static boolean validToken(String t){return t!=null&&t.matches("[A-Za-z0-9_-]{43}");}
  static final class HttpError extends IOException {final int status;HttpError(int s,String detail){super(detail.isEmpty()?"HTTP "+s:detail);status=s;}}
  private static JSONObject request(Context c,String path,String method,String token,JSONObject body)throws Exception{
-  // First-party native client of the existing Workspace API. Authentication remains the device session.
+  // First-party native client of the dedicated Life Tracker API. Authentication remains the device session.
   // Avoid background WebView execution, which can be suspended or throttled by Android.
   return NativeTransport.request(path,method,token,body);
  }
- static String token(Context c){return Vault.get(c,"session");}
+ static String token(Context c){return Vault.get(c,"life-tracker-session-v1");}
  static String generation(Context c){return Vault.get(c,"generation");}
  static boolean linked(Context c){return validToken(token(c));}
  static void pair(Context c,String code)throws Exception{
@@ -28,7 +28,7 @@ final class LifeTracker {
   synchronized(LOCK){
    JSONObject result=request(c,"/devices/redeem","POST","",new JSONObject().put("code",code));
    String token=result.optString("session");if(!validToken(token))throw new IOException("Pairing failed");
-   Vault.clear(c);Vault.put(c,"session",token);Vault.put(c,"generation",UUID.randomUUID().toString());Vault.status(c,"Connected"); 
+   Vault.clear(c);Vault.put(c,"life-tracker-session-v1",token);Vault.put(c,"generation",UUID.randomUUID().toString());Vault.status(c,"Connected"); 
   }
  }
  static void unlink(Context c){
@@ -103,5 +103,5 @@ final class LifeTracker {
  }
  static String lastSync(Context c){long at=cached(c).optLong("updated",0);return at<=0?"Not synced yet":"Last synced "+java.time.Instant.ofEpochMilli(at).atZone(ZoneId.of("America/Toronto")).format(java.time.format.DateTimeFormatter.ofPattern("MMM d, h:mm a",Locale.CANADA));}
  static boolean transientError(Exception e){if(e instanceof HttpError){int code=((HttpError)e).status;return code>=500||code==429;}return e instanceof java.net.SocketException||e instanceof java.net.SocketTimeoutException||e instanceof java.net.UnknownHostException;}
- static String error(Exception e){if(e instanceof HttpError){int n=((HttpError)e).status;if(n>=500||n==429)return "PowerNet temporarily unavailable · tap refresh";if(n==403)return "Connection blocked by server · retry";if(n==401)return e.getMessage().contains("pairing code")?"Code expired or already used · generate a new code":"Session expired · relink";if(n==400||n==404||n==410)return "Invalid code or connection unavailable";}if(e instanceof java.net.SocketTimeoutException)return "PowerNet timed out · tap refresh";if(e instanceof java.net.UnknownHostException||e instanceof java.net.SocketException)return "Cannot reach PowerNet · tap refresh";String m=e.getMessage();return m==null?"Sync failed · retry":m.length()>120?"Sync failed · retry":m;}
+ static String error(Exception e){if(e instanceof HttpError){int n=((HttpError)e).status;if(n>=500||n==429)return "Life Tracker temporarily unavailable · tap refresh";if(n==403)return "Connection blocked by server · retry";if(n==401)return e.getMessage().contains("pairing code")?"Code expired or already used · generate a new code":"Session expired · relink";if(n==400||n==404||n==410)return "Invalid code or connection unavailable";}if(e instanceof java.net.SocketTimeoutException)return "Life Tracker timed out · tap refresh";if(e instanceof java.net.UnknownHostException||e instanceof java.net.SocketException)return "Cannot reach Life Tracker · tap refresh";String m=e.getMessage();return m==null?"Sync failed · retry":m.length()>120?"Sync failed · retry":m;}
 }

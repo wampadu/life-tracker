@@ -6,7 +6,7 @@ import java.nio.charset.StandardCharsets;
 import org.json.*;
 
 final class NativeTransport {
- private static final String API="https://wendy-workspace-api.wendyampadu.workers.dev";
+ private static final String API="https://wendy-life-tracker-api.wendyampadu.workers.dev";
  private static final String ORIGIN="https://wampadu.github.io";
  static JSONObject request(String path,String method,String token,JSONObject body)throws Exception{
   String route=method+" "+path;

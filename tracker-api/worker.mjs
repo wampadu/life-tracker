@@ -1,0 +1,53 @@
+import {validState} from '../tracker-model.mjs';
+const origin='https://wampadu.github.io', legacy='https://wendy-workspace-api.wendyampadu.workers.dev/life-tracker';
+const max=16000000, encoder=new TextEncoder(), validToken=t=>typeof t==='string'&&/^[A-Za-z0-9_-]{43}$/.test(t);
+const cors={'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Headers':'Authorization, Content-Type','Access-Control-Allow-Methods':'GET, POST, PUT, OPTIONS','Vary':'Origin','Cache-Control':'no-store'};
+const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{...cors,'Content-Type':'application/json; charset=utf-8'}});
+const digest=async t=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',encoder.encode(t))),n=>n.toString(16).padStart(2,'0')).join('');
+function randomToken(){return btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');}
+async function equal(a,b){if(typeof a!=='string'||a.length>1024)return false;const key=await crypto.subtle.importKey('raw',encoder.encode(b),{name:'HMAC',hash:'SHA-256'},false,['sign','verify']);return crypto.subtle.verify('HMAC',key,await crypto.subtle.sign('HMAC',key,encoder.encode(b)),encoder.encode(a));}
+async function read(req,limit=max){if(!req.body)throw Error('missing body');const reader=req.body.getReader(),dec=new TextDecoder();let n=0,s='';try{while(true){const {done,value}=await reader.read();if(done)break;n+=value.byteLength;if(n>limit){await reader.cancel();throw Error('too large');}s+=dec.decode(value,{stream:true});}return JSON.parse(s+dec.decode());}finally{reader.releaseLock();}}
+function validSnapshot(x){return x&&Number.isSafeInteger(x.revision)&&x.revision>=0&&x.revision<Number.MAX_SAFE_INTEGER&&validState(x.state);}
+export class TrackerStore{
+ constructor(ctx,env){this.ctx=ctx;this.env=env;this.sql=ctx.storage.sql;this.sql.exec('CREATE TABLE IF NOT EXISTS metadata(id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL)');this.sql.exec('CREATE TABLE IF NOT EXISTS chunks(i INTEGER PRIMARY KEY, value TEXT NOT NULL)');this.sql.exec('CREATE TABLE IF NOT EXISTS access(hash TEXT PRIMARY KEY, kind TEXT NOT NULL, expires INTEGER NOT NULL)');this.sql.exec('CREATE TABLE IF NOT EXISTS attempts(id INTEGER PRIMARY KEY CHECK(id=1), count INTEGER NOT NULL, expires INTEGER NOT NULL)');}
+ revision(){return this.sql.exec('SELECT revision FROM metadata WHERE id=1').toArray()[0]?.revision??null;}
+ save(snapshot){const str=JSON.stringify(snapshot.state);if(encoder.encode(str).length>max)throw Error('too large');this.sql.exec('DELETE FROM chunks');let start=0,i=0;while(start<str.length){let end=Math.min(start+64000,str.length);if(end<str.length&&/[\uD800-\uDBFF]/.test(str[end-1]))end--;this.sql.exec('INSERT INTO chunks VALUES (?,?)',i++,str.slice(start,end));start=end;}this.sql.exec('INSERT INTO metadata VALUES (1,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision',snapshot.revision);}
+ snapshot(){const revision=this.revision();if(revision===null)return null;return {revision,state:JSON.parse(this.sql.exec('SELECT value FROM chunks ORDER BY i').toArray().map(x=>x.value).join(''))};}
+ rate(){return this.ctx.storage.transactionSync(()=>{const now=Date.now(),r=this.sql.exec('SELECT count,expires FROM attempts WHERE id=1').toArray()[0];if(r&&r.expires>now&&r.count>=12)return false;if(!r||r.expires<=now)this.sql.exec('INSERT INTO attempts VALUES (1,1,?) ON CONFLICT(id) DO UPDATE SET count=1,expires=excluded.expires',now+600000);else this.sql.exec('UPDATE attempts SET count=count+1 WHERE id=1');return true;});}
+ async mint(kind,ms){const token=randomToken();const hash=await digest(token);this.sql.exec('DELETE FROM access WHERE expires<=?',Date.now());this.sql.exec('INSERT INTO access VALUES (?,?,?)',hash,kind,Date.now()+ms);return token;}
+ async fetch(req){const path=new URL(req.url).pathname,method=req.method,token=(req.headers.get('Authorization')||'').replace(/^Bearer /,'');try{
+  if(path==='/login'&&method==='POST'){
+   if(!this.rate())return json({error:'Too many attempts; retry in ten minutes.'},429);
+   const body=await read(req,8192);
+   if(!await equal(body.code,this.env.OWNER_ACCESS_CODE))return json({error:'Incorrect Life Tracker access code.'},401);
+   if(this.revision()===null){
+    if(!validToken(body.legacySession))return json({error:'Initial migration requires your previously linked Life Tracker browser. No existing data has been changed.'},409);
+    const response=await fetch(legacy,{headers:{Authorization:'Bearer '+body.legacySession,Origin:origin},redirect:'error',signal:AbortSignal.timeout(30000)});
+    if(!response.ok)return json({error:'Could not read the existing tracker. Keep your current connection and retry.'},503);
+    const snapshot=await read(response,max);
+    if(!validSnapshot(snapshot))return json({error:'Existing cloud snapshot could not be validated.'},409);
+    this.ctx.storage.transactionSync(()=>{if(this.revision()===null)this.save(snapshot);});
+   }
+   return json({session:await this.mint('owner',365*86400000)});
+  }
+  if(path==='/devices/redeem'&&method==='POST'){
+   const body=await read(req,8192);if(!validToken(body.code))return json({error:'Invalid pairing code.'},400);
+   const hash=await digest(body.code),session=randomToken(),sessionHash=await digest(session);
+   const ok=this.ctx.storage.transactionSync(()=>{const row=this.sql.exec('SELECT kind,expires FROM access WHERE hash=?',hash).toArray()[0];if(!row||row.kind!=='pair'||row.expires<=Date.now())return false;this.sql.exec('DELETE FROM access WHERE hash=?',hash);this.sql.exec('INSERT INTO access VALUES (?,?,?)',sessionHash,'widget',Date.now()+365*86400000);return true;});
+   return ok?json({session}):json({error:'Invalid or expired pairing code.'},401);
+  }
+  if(!validToken(token))return json({error:'Sign in to Life Tracker.'},401);
+  const hash=await digest(token),row=this.sql.exec('SELECT kind,expires FROM access WHERE hash=?',hash).toArray()[0];
+  if(!row||row.expires<=Date.now()||!['owner','widget'].includes(row.kind))return json({error:'Session expired.'},401);
+  if(path==='/logout'&&method==='POST'){this.sql.exec('DELETE FROM access WHERE hash=?',hash);return json({ok:true});}
+  if(path==='/devices/code'&&method==='POST'&&row.kind==='owner')return json({code:await this.mint('pair',300000)});
+  if(path==='/auth/check'&&method==='GET')return row.kind==='owner'?json({ok:true}):json({error:'Owner session required.'},403);
+  if(path==='/life-tracker'&&method==='GET'){const s=this.snapshot();return s?json(s):json({error:'Migration required.'},409);}
+  if(path==='/life-tracker'&&method==='PUT'){
+   const s=await read(req);if(!validSnapshot(s))return json({error:'Invalid tracker snapshot.'},400);
+   return this.ctx.storage.transactionSync(()=>{const rev=this.revision();if(rev===null||s.revision!==rev)return json({error:'Revision conflict.',revision:rev},409);this.save({revision:rev+1,state:s.state});return json({revision:rev+1});});
+  }
+  return json({error:'Not found.'},404);
+ }catch{return json({error:'Life Tracker request failed. Existing data has not been removed.'},503);}}
+}
+export default {async fetch(req,env){if(req.headers.get('Origin')&&req.headers.get('Origin')!==origin)return json({error:'Origin not allowed.'},403);if(req.method==='OPTIONS')return new Response(null,{status:204,headers:cors});if(!env.OWNER_ACCESS_CODE||env.OWNER_ACCESS_CODE.length<12)return json({error:'Life Tracker owner setup required.'},503);return env.TRACKER_STORE.get(env.TRACKER_STORE.idFromName('owner')).fetch(req);}};

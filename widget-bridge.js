@@ -1,6 +1,6 @@
 'use strict';
 (() => {
- const api='https://wendy-workspace-api.wendyampadu.workers.dev';
+ const api='https://wendy-life-tracker-api.wendyampadu.workers.dev';
  const routes=new Set(['POST /devices/redeem','GET /life-tracker','PUT /life-tracker','POST /logout']);
  // This page is a genuine HTTPS client of the existing approved web origin.
  // Credentials and response data are only held in this page's memory, never in URLs or web storage.

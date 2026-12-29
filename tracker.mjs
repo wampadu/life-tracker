@@ -217,13 +217,15 @@ const ratings = {
   daydreaming:['🟢','🙂','😐','😵‍💫','📱','Very little','A lot'],
 };
 const ratingValues = [1,3,5,8,10];
+const ratingPosition=(score,scale)=>10+80*(score-1)/(scale-1);
+const ratingFill=(score,scale)=>{const f=(score-1)/(scale-1),offset=8-16*f;return 'calc('+(f*100)+'% '+(offset<0?'-':'+')+' '+Math.abs(offset)+'px)';};
 function ratingCard(id,label,value,scale=10,storage='wellness') {
   const rating = ratings[id] ?? ['😣','🙁','😐','🙂','😄','Low','High'];
   const scores=scale===5?[1,2,3,4,5]:ratingValues;
   return `<div class="rating-card" data-rating-card="${id}" data-storage="${storage}">
     <div class="rating-title"><label for="rating-${id}">${esc(label)}</label><output for="rating-${id}" data-rating-output>${value==null?'Unrated':value+' / '+scale}</output></div>
-    <div class="rating-faces">${scores.map((score,index) => `<button type="button" data-action="emoji-rate" data-rating="${id}" data-value="${score}" aria-pressed="${value===score}" aria-label="${esc(label)}, ${score} out of ${scale}" title="${score} out of ${scale}">${rating[index]}</button>`).join('')}</div>
-    <input id="rating-${id}" type="range" name="${id}" min="1" max="${scale}" value="${value??Math.floor((scale+1)/2)}" data-rating="${id}" class="rating-range" ${value==null?'aria-valuetext="Unrated"':''}>
+    <div class="rating-faces">${scores.map((score,index) => `<button type="button" data-action="emoji-rate" data-rating="${id}" data-value="${score}" style="--rating-position:${ratingPosition(score,scale)}%" aria-pressed="${value===score}" aria-label="${esc(label)}, ${score} out of ${scale}" title="${score} out of ${scale}">${rating[index]}</button>`).join('')}</div>
+    <input id="rating-${id}" type="range" name="${id}" min="1" max="${scale}" value="${value??Math.floor((scale+1)/2)}" data-rating="${id}" class="rating-range" style="--rating-fill:${ratingFill(value??Math.floor((scale+1)/2),scale)}" ${value==null?'aria-valuetext="Unrated"':''}>
     <div class="rating-scale"><span>${rating[5]}</span><span>${rating[6]}</span></div>
     <button type="button" class="rating-clear" data-action="clear-rating" data-rating="${id}" ${value==null?'hidden':''}>Clear rating</button>
   </div>`;
@@ -246,6 +248,7 @@ function setRating(id,value) {
     range.value=value;
     range.setAttribute('aria-valuetext',value+' out of '+scale);
   }
+  range.style.setProperty('--rating-fill',ratingFill(Number(range.value),scale));
   clear.hidden=value===null;
   card.querySelector('[data-rating-output]').textContent=value===null?'Unrated':value+' / '+scale;
   card.querySelectorAll('.rating-faces button').forEach(button=>button.setAttribute('aria-pressed',String(Number(button.dataset.value)===value)));
@@ -1606,7 +1609,9 @@ document.addEventListener('click', event=>{
     case 'settings': settings(); break;
     case 'tracker-cloud-login': void trackerLogin(); break;
     case 'tracker-pair-widget': void trackerPairWidget(); break;
-    case 'tracker-copy-pair': {const input=dialog.querySelector('#tracker-widget-code'),status=dialog.querySelector('[data-pairing-status]');if(input?.value){input.select();const copied=()=>{if(status)status.textContent='Copied! Paste into Widget Bridge.';toast('Code copied.');};if(navigator.clipboard?.writeText)navigator.clipboard.writeText(input.value).then(copied).catch(()=>{if(status)status.textContent='Select and copy the code manually.';});else if(document.execCommand('copy'))copied();else if(status)status.textContent='Select and copy the code manually.';}break;}
+    case 'tracker-link-code': {const panel=dialog.querySelector('[data-tracker-link]');if(panel){panel.hidden=false;panel.querySelector('input')?.focus();}break;}
+    case 'tracker-redeem-code': void trackerRedeem(); break;
+    case 'tracker-copy-pair': {const input=dialog.querySelector('#tracker-widget-code'),status=dialog.querySelector('[data-pairing-status]');if(input?.value){input.select();const copied=()=>{if(status)status.textContent='Copied! Paste into the other Life Tracker device or Widget Bridge.';toast('Code copied.');};if(navigator.clipboard?.writeText)navigator.clipboard.writeText(input.value).then(copied).catch(()=>{if(status)status.textContent='Select and copy the code manually.';});else if(document.execCommand('copy'))copied();else if(status)status.textContent='Select and copy the code manually.';}break;}
     case 'tracker-cloud-logout': void trackerLogout(); break;
     case 'tracker-cloud-sync': void syncTrackerCloud(); break;
     case 'tracker-cloud-local': void syncTrackerCloud('local'); break;
@@ -1868,6 +1873,8 @@ window.addEventListener('storage', event=>{
 const trackerApi='https://wendy-life-tracker-api.wendyampadu.workers.dev';
 const cloudApi=trackerApi+'/life-tracker';
 const trackerSessionKey='life-tracker:session-v1';
+const trackerRoleKey='life-tracker:session-role-v1';
+function trackerSessionRole(){try{return localStorage.getItem(trackerRoleKey)||'';}catch{return '';}}
 const cloudBaselineKey='life-tracker-cloud-baseline-v1';
 const independentBaselineKey='life-tracker-independent-baseline-v1';
 function activeBaselineKey(){return trackerSession()?independentBaselineKey:cloudBaselineKey;}
@@ -1882,10 +1889,12 @@ function setCloudStatus(message){cloudStatus=message;const el=dialog.querySelect
 function workspaceSession(){
  try{const value=JSON.parse(localStorage.getItem('workspace:session')||'null');return typeof value==='string'&&/^[A-Za-z0-9_-]{43}$/.test(value)?value:'';}catch{return '';}
 }
-function syncSession(){return trackerSession()||workspaceSession();}
+// One private tracker backend for PWA and Workspace; legacy session is only used for initial migration.
+function syncSession(){return trackerSession();}
 function trackerSyncControls(){
  const linked=Boolean(syncSession());
- return '<h3 class="section-divider">Cross-device sync</h3><p class="modal-note" data-cloud-status role="status">'+esc((cloudStatus||(linked?'Private connection available.':'Link this browser to sync your logs.'))+(linked&&!cloudConnected?lastCloudSync():''))+'</p><div class="setting-actions">'+button('Sync now','tracker-cloud-sync','','button secondary')+'<a class="button secondary" href="https://wampadu.github.io/workspace/" target="_blank" rel="noopener">Open Workspace to link device</a>'+button('Generate Pairing code','tracker-pair-widget','','button secondary')+'</div><div class="widget-pairing-panel" data-widget-pairing hidden><label for="tracker-widget-code">Widget pairing code</label><div class="widget-pairing-row"><input id="tracker-widget-code" readonly aria-label="Widget pairing code" autocomplete="off" spellcheck="false">'+button('Copy code','tracker-copy-pair','','button secondary')+'</div><small data-pairing-status role="status">Single-use code · expires in five minutes.</small></div><div data-cloud-conflict '+(cloudConflict?'':'hidden')+'><p class="modal-note">Both devices changed some of the same fields. Other changes will be combined automatically. Choose which version to keep for overlapping changes.</p><div class="setting-actions">'+button('Keep this device','tracker-cloud-local','','button secondary')+button('Keep cloud version','tracker-cloud-remote','','button secondary')+'</div></div>';
+ const status=cloudStatus||(linked?'Private Life Tracker connection available.':'Not linked to Life Tracker yet. Your local entries are safe.');
+ return '<h3 class="section-divider">Cross-device sync</h3><p class="modal-note" data-cloud-status role="status">'+esc(status+(linked&&!cloudConnected?lastCloudSync():''))+'</p><p class="modal-note">The app, Workspace Tracker and Android widget use the same private Life Tracker cloud. Generate a single-use code on your connected owner device, then link your other device once.</p><div class="setting-actions">'+button('Sync now','tracker-cloud-sync','','button secondary')+button('Generate Pairing code','tracker-pair-widget','','button secondary')+button('Link with pairing code','tracker-link-code','','button secondary')+'</div><div class="widget-pairing-panel" data-widget-pairing hidden><label for="tracker-widget-code">Life Tracker pairing code</label><div class="widget-pairing-row"><input id="tracker-widget-code" readonly aria-label="Life Tracker pairing code" autocomplete="off" spellcheck="false">'+button('Copy code','tracker-copy-pair','','button secondary')+'</div><small data-pairing-status role="status">Single-use code · expires in five minutes.</small></div><div class="widget-pairing-panel" data-tracker-link hidden><label for="tracker-link-code">Paste a code from your other Life Tracker device</label><div class="widget-pairing-row"><input id="tracker-link-code" type="password" autocomplete="off" spellcheck="false" maxlength="128" placeholder="Pairing code">'+button('Link device','tracker-redeem-code','','button primary')+'</div><small data-link-status role="status">Existing local logs will be merged, not replaced.</small></div><div data-cloud-conflict '+(cloudConflict?'':'hidden')+'><p class="modal-note">Both devices changed some of the same fields. Other changes will be combined automatically. Choose which version to keep for overlapping changes.</p><div class="setting-actions">'+button('Keep this device','tracker-cloud-local','','button secondary')+button('Keep cloud version','tracker-cloud-remote','','button secondary')+'</div></div>';
 }
 async function trackerAuth(path,payload,token=''){
  const response=await fetch(trackerApi+path,{method:'POST',headers:{...(token?{Authorization:'Bearer '+token}:{}),...(payload?{'Content-Type':'application/json'}:{})},...(payload?{body:JSON.stringify(payload)}:{}),cache:'no-store',credentials:'omit',signal:AbortSignal.timeout(40000)});
@@ -1894,7 +1903,7 @@ async function trackerAuth(path,payload,token=''){
 }
 let trackerAuthBusy=false;
 function showTrackerSignIn(){
- openDialog('Connect Life Tracker','<p class="modal-note">Authorize this browser once with your private Life Tracker access code. This is not the widget pairing code. Your existing logs stay unchanged.</p><label for="tracker-access">Life Tracker access code</label><input id="tracker-access" type="password" maxlength="1024" autocomplete="current-password"><div class="setting-actions">'+button('Connect and generate pairing code','tracker-cloud-login','','button primary')+button('Back to settings','settings','','button secondary')+'</div>');
+ openDialog('Connect Life Tracker','<p class="modal-note">Authorize this browser once with your private Life Tracker access code. This is not the single-use pairing code. To link another device, return to Settings and choose Link with pairing code. Your existing logs stay unchanged.</p><label for="tracker-access">Life Tracker access code</label><input id="tracker-access" type="password" maxlength="1024" autocomplete="current-password"><div class="setting-actions">'+button('Connect and generate pairing code','tracker-cloud-login','','button primary')+button('Back to settings','settings','','button secondary')+'</div>');
 }
 async function trackerLogin(){
  if(trackerAuthBusy)return;const input=dialog.querySelector('#tracker-access'),code=input?.value||'';if(!code)return toast('Enter your private Life Tracker access code.');
@@ -1902,16 +1911,36 @@ async function trackerLogin(){
  try{
   const result=await trackerAuth('/login',{code});
   if(typeof result.session!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(result.session))throw Error('Invalid session response.');
+  localStorage.setItem(trackerRoleKey,'owner');
   localStorage.setItem(trackerSessionKey,JSON.stringify(result.session));
-  cloudConnected=false;cloudStatus='Connected to Life Tracker. Use Sync now to sync your logs.';trackerAuthBusy=false;
-  settings();await trackerPairWidget();
+  cloudConnected=false;cloudConflict=null;cloudStatus='Connected to Life Tracker. Syncing your logs…';trackerAuthBusy=false;
+  settings();await syncTrackerCloud();
+  if(cloudConnected&&dialog.open)await trackerPairWidget();
  }catch(e){toast(e.message||'Sign-in failed. Existing entries are safe.');}finally{trackerAuthBusy=false;}
+}
+async function trackerRedeem(){
+ if(trackerAuthBusy)return;
+ const input=dialog.querySelector('#tracker-link-code'),status=dialog.querySelector('[data-link-status]');
+ const code=input?.value.trim()||'';
+ if(!/^[A-Za-z0-9_-]{43}$/.test(code)){if(status)status.textContent='Paste the complete pairing code.';return;}
+ trackerAuthBusy=true;if(status)status.textContent='Linking securely…';
+ try{
+  const result=await trackerAuth('/devices/redeem',{code});
+  if(typeof result.session!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(result.session))throw Error('Invalid session response.');
+  localStorage.setItem(trackerRoleKey,'device');
+  localStorage.setItem(trackerSessionKey,JSON.stringify(result.session));
+  if(input)input.value='';
+  cloudConflict=null;cloudConnected=false;cloudStatus='Device linked. Syncing your logs…';
+  trackerAuthBusy=false;settings();await syncTrackerCloud();
+ }catch(e){if(status)status.textContent=e.message||'Could not link this device.';else toast('Could not link this device.');}
+ finally{trackerAuthBusy=false;}
 }
 async function trackerPairWidget(){
  if(trackerAuthBusy)return;
- const token=trackerSession();if(!token){showTrackerSignIn();return;}
+ const token=trackerSession();if(!token||trackerSessionRole()==='device'){showTrackerSignIn();return;}
  trackerAuthBusy=true;
  try{
+  if(!cloudConnected){await syncTrackerCloud();if(!cloudConnected){toast('Sync your Life Tracker before generating a code.');return;}}
   const {code}=await trackerAuth('/devices/code',null,token);if(!/^[A-Za-z0-9_-]{43}$/.test(code))throw Error('Invalid pairing response.');
   if(!dialog.open)return;
   const panel=dialog.querySelector('[data-widget-pairing]');
@@ -1920,11 +1949,11 @@ async function trackerPairWidget(){
   input.value=code;panel.hidden=false;status.textContent='Single-use code · expires in five minutes.';
   panel.querySelector('[data-action="tracker-copy-pair"]').disabled=false;
   setTimeout(()=>{if(!panel.isConnected||input.value!==code)return;input.value='';status.textContent='Code expired. Generate a new pairing code.';panel.querySelector('[data-action="tracker-copy-pair"]').disabled=true;},300000);
- }catch(e){if(e.status===401){localStorage.removeItem(trackerSessionKey);showTrackerSignIn();}else toast(e.message||'Could not generate pairing code.');}finally{trackerAuthBusy=false;}
+ }catch(e){if(e.status===401||e.status===403||e.status===404){if(e.status===401){localStorage.removeItem(trackerSessionKey);localStorage.removeItem(trackerRoleKey);}showTrackerSignIn();}else toast(e.message||'Could not generate pairing code.');}finally{trackerAuthBusy=false;}
 }
 async function trackerLogout(){
  const token=trackerSession();try{if(token)await trackerAuth('/logout',null,token);}catch{toast('Server sign-out failed; try again.');return;}
- localStorage.removeItem(trackerSessionKey);cloudConnected=false;cloudConflict=null;cloudStatus='Signed out. Local data remains on this device.';clearTimeout(cloudTimer);aiRequest?.controller.abort();aiRequest=null;settings();
+ localStorage.removeItem(trackerSessionKey);localStorage.removeItem(trackerRoleKey);cloudConnected=false;cloudConflict=null;cloudStatus='Signed out. Local data remains on this device.';clearTimeout(cloudTimer);aiRequest?.controller.abort();aiRequest=null;settings();
 }
 
 function scheduleTrackerSync(delay=350){
@@ -1958,7 +1987,7 @@ function saveCloudResult(merged,revision,localBefore){
 }
 async function syncTrackerCloud(choice=''){
  if(cloudBusy){cloudQueued=true;if(choice)cloudQueuedChoice=choice;return;}
- const token=syncSession();if(!token){setCloudStatus('Not connected. Open Workspace to link this device. Your local entries are safe.');return;}
+ const token=syncSession();if(!token){setCloudStatus('Not connected. In Settings, choose Link with pairing code. Your local entries are safe.');return;}
  clearTimeout(cloudTimer);cloudBusy=true;
  try{
    const work=async()=>{
@@ -1972,6 +2001,7 @@ async function syncTrackerCloud(choice=''){
      // A new independent database can be initialized by the authenticated owner.
      // Preserve original snapshots before merging; the old service is never written here.
      if(token===trackerSession()&&remote.state===null){
+        if(trackerSessionRole()==='device'){cloudConnected=false;setCloudStatus('Life Tracker has not synced its data yet. Sync the owner device first. Local entries are safe.');return;}
        let previous=null,conflicts=0,legacyUnavailable=false;
        if(workspaceSession()){
          try{
@@ -2021,7 +2051,7 @@ async function syncTrackerCloud(choice=''){
    else await work();
  }catch(e){
     cloudConnected=false;
-    const message=e.status===401?'Cloud session expired. Link this device again.':e.status===404?'Cloud sync service is not available yet.':e.status===413?'Cloud storage limit reached. Export a backup; no local data was deleted.':'Cloud sync temporarily unavailable. Local entries are saved.';
+    const message=e.status===401?'Cloud session expired. Generate a fresh pairing code on your owner device and link again.':e.status===404?'Cloud sync service is not available yet.':e.status===413?'Cloud storage limit reached. Export a backup; no local data was deleted.':'Cloud sync temporarily unavailable. Local entries are saved.';
     setCloudStatus(message);
     if(![401,403,404,413].includes(e.status))retryTrackerSync();
  }finally{

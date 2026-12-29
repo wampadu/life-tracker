@@ -1918,7 +1918,7 @@ function syncSession(){return trackerSession();}
 function trackerSyncControls(){
  const linked=Boolean(syncSession());
  const status=cloudStatus||(linked?'Private Life Tracker connection available.':'Not linked to Life Tracker yet. Your local entries are safe.');
- return '<h3 class="section-divider">Cross-device sync</h3><p class="modal-note" data-cloud-status role="status">'+esc(status+(linked&&!cloudConnected?lastCloudSync():''))+'</p><p class="modal-note">The app, Workspace Tracker and Android widget use the same private Life Tracker cloud. Generate a single-use code on your connected owner device, then link your other device once.</p><div class="setting-actions">'+button('Sync now','tracker-cloud-sync','','button secondary')+button('Generate Pairing code','tracker-pair-widget','','button secondary')+button('Link with pairing code','tracker-link-code','','button secondary')+'</div><div class="widget-pairing-panel" data-widget-pairing hidden><label for="tracker-widget-code">Life Tracker pairing code</label><div class="widget-pairing-row"><input id="tracker-widget-code" readonly aria-label="Life Tracker pairing code" autocomplete="off" spellcheck="false">'+button('Copy code','tracker-copy-pair','','button secondary')+'</div><small data-pairing-status role="status">Single-use code · expires in five minutes.</small></div><div class="widget-pairing-panel" data-tracker-link hidden><label for="tracker-link-code">Paste a code from your other Life Tracker device</label><div class="widget-pairing-row"><input id="tracker-link-code" type="password" autocomplete="off" spellcheck="false" maxlength="128" placeholder="Pairing code">'+button('Link device','tracker-redeem-code','','button primary')+'</div><small data-link-status role="status">Existing local logs will be merged, not replaced.</small></div><div data-cloud-conflict '+(cloudConflict?'':'hidden')+'><p class="modal-note">Both devices changed some of the same fields. Other changes will be combined automatically. Choose which version to keep for overlapping changes.</p><div class="setting-actions">'+button('Keep this device','tracker-cloud-local','','button secondary')+button('Keep cloud version','tracker-cloud-remote','','button secondary')+'</div></div>';
+ return '<h3 class="section-divider">Cross-device sync</h3><p class="modal-note" data-cloud-status role="status">'+esc(status+(linked&&!cloudConnected?lastCloudSync():''))+'</p><p class="modal-note">The app, Workspace Tracker and Android widget use the same private Life Tracker cloud as the source of truth. New non-conflicting edits sync automatically; if the same field was changed in two places, the cloud version wins. Generate a single-use code on your connected owner device, then link your other device once.</p><div class="setting-actions">'+button('Sync now','tracker-cloud-sync','','button secondary')+button('Generate Pairing code','tracker-pair-widget','','button secondary')+button('Link with pairing code','tracker-link-code','','button secondary')+'</div><div class="widget-pairing-panel" data-widget-pairing hidden><label for="tracker-widget-code">Life Tracker pairing code</label><div class="widget-pairing-row"><input id="tracker-widget-code" readonly aria-label="Life Tracker pairing code" autocomplete="off" spellcheck="false">'+button('Copy code','tracker-copy-pair','','button secondary')+'</div><small data-pairing-status role="status">Single-use code · expires in five minutes.</small></div><div class="widget-pairing-panel" data-tracker-link hidden><label for="tracker-link-code">Paste a code from your other Life Tracker device</label><div class="widget-pairing-row"><input id="tracker-link-code" type="password" autocomplete="off" spellcheck="false" maxlength="128" placeholder="Pairing code">'+button('Link device','tracker-redeem-code','','button primary')+'</div><small data-link-status role="status">New non-conflicting local logs will be merged; overlapping changes use the cloud version.</small></div>';
 }
 async function trackerAuth(path,payload,token=''){
  const response=await fetch(trackerApi+path,{method:'POST',headers:{...(token?{Authorization:'Bearer '+token}:{}),...(payload?{'Content-Type':'application/json'}:{})},...(payload?{body:JSON.stringify(payload)}:{}),cache:'no-store',credentials:'omit',signal:AbortSignal.timeout(40000)});
@@ -2034,7 +2034,7 @@ async function syncTrackerCloud(choice=''){
        }
        if(previous){
          const legacyBase=cloudBaseline('life-tracker-cloud-baseline-v1');
-         const result=mergeTrackerStates(legacyBase&&legacyBase.revision<=previous.revision?legacyBase.state:newState(),local,previous.state,'local');
+         const result=mergeTrackerStates(legacyBase&&legacyBase.revision<=previous.revision?legacyBase.state:newState(),local,previous.state,'remote');
          merged=result.state;conflicts=result.conflicts.length;
        }
        if(!validState(merged)||syncSession()!==token)return;
@@ -2044,13 +2044,14 @@ async function syncTrackerCloud(choice=''){
        if(!Number.isInteger(initialized.revision)||initialized.revision<1)throw Error('Invalid initial revision');
        const pending=saveCloudResult(merged,initialized.revision,local);
        cloudConflict=null;cloudConnected=true;cloudRetryDelay=2000;
-       setCloudStatus('Synced with Life Tracker · '+(conflicts?conflicts+' overlapping changes retained from this device; both originals backed up. ':legacyUnavailable?'Previous cloud history remains in its original service. ':'')+new Date().toLocaleString('en-CA',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}));
+       setCloudStatus('Synced with Life Tracker · '+(conflicts?conflicts+' overlapping changes resolved using the previous cloud; both originals backed up. ':legacyUnavailable?'Previous cloud history remains in its original service. ':'')+new Date().toLocaleString('en-CA',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}));
        if(pending)scheduleTrackerSync();
        return;
      }
      if(source.state){
-       const result=mergeTrackerStates(base&&base.revision<=source.revision?base.state:newState(),local,source.state,choice);
-       if(result.conflicts.length&&!choice){cloudConnected=false;cloudConflict=result.conflicts;setCloudStatus('Sync paused: '+result.conflicts.length+' overlapping changes. Choose which version to keep. Your data is safe on both devices.');return;}
+       const result=mergeTrackerStates(base&&base.revision<=source.revision?base.state:newState(),local,source.state,'remote');
+       // The shared cloud is authoritative for overlapping changes; offline edits to other fields are retained.
+       if(result.conflicts.length){try{localStorage.setItem('life-tracker-cloud-conflict-backup-v1',JSON.stringify({savedAt:Date.now(),state:local,conflicts:result.conflicts}));}catch{}}
        merged=result.state;
      }
      if(!validState(merged))throw Error('Invalid combined tracker');

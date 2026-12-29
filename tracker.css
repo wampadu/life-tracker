@@ -488,11 +488,10 @@ html::-webkit-scrollbar,body::-webkit-scrollbar,.log-jump::-webkit-scrollbar{dis
 .widget-pairing-panel{background:#f3f3f5;border-radius:9px;padding:12px;margin:0 0 14px;min-width:0;display:grid;gap:8px}.widget-pairing-panel[hidden]{display:none}.widget-pairing-panel label{font-size:.85rem;font-weight:650;color:var(--muted)}.widget-pairing-row{display:flex;align-items:center;gap:8px;min-width:0}.widget-pairing-row input{min-width:0;width:100%;flex:1;padding:8px;border:1px solid var(--line);border-radius:7px;background:var(--surface);font-family:ui-monospace,monospace;font-size:.82rem;color:var(--ink)}.widget-pairing-row .button{flex:none;white-space:nowrap}.widget-pairing-panel small{color:var(--muted);font-size:.76rem;line-height:1.35}
 
 
-/* Rating positions follow actual numeric values instead of five equal grid cells.
+/* Equal emoji cells place centers at 10%, 30%, 50%, 70%, 90%.
    The native thumb is 16px wide; its travel starts/ends 8px inside the input. */
-.rating-faces{position:relative;display:block;height:39px;margin:8px 0 4px}
-.rating-faces button{position:absolute;top:0;bottom:0;left:var(--rating-position);width:17%;min-width:0;transform:translateX(-50%);padding:0}
-@media(max-width:600px){.rating-faces{height:44px}}
+.rating-faces{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:0;margin:8px 0 4px}
+.rating-faces button{min-width:0;padding:0;margin:0 2px}
 .rating-range{--rating-fill:50%;--rating-track:var(--palette-e4ebe2,#e4ebe2);appearance:none;-webkit-appearance:none;box-sizing:border-box;width:calc(80% + 16px);margin:0 calc(10% - 8px);padding:0;border:0;border-radius:0;height:27px;background:transparent;direction:ltr}
 .rating-range::-webkit-slider-runnable-track{height:8px;border:0;border-radius:999px;background:linear-gradient(to right,var(--theme-accent) 0 var(--rating-fill),var(--rating-track) var(--rating-fill) 100%)}
 .rating-range::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:16px;height:16px;border:0;border-radius:50%;background:var(--theme-accent);margin-top:-4px}

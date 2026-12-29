@@ -1369,6 +1369,7 @@ const stickyObserver=new ResizeObserver(updateStickyOffsets);
 stickyObserver.observe(header);
 window.addEventListener('resize',updateStickyOffsets);
 function render(){
+  trackerRefreshPending=false;
   if(goalDrag)endGoalDrag(false);
   const oldJump=content.querySelector('.log-jump');if(oldJump)stickyObserver.unobserve(oldJump);
   applyColorTheme();
@@ -1858,6 +1859,19 @@ document.addEventListener('submit', event=>{
   render();
   if(goalForms.has(formId)){const action=formId==='task-form'?'add-task':formId==='step-form'?'add-step':'add-goal';const selector='[data-action="'+action+'"]'+(formId==='task-form'?'[data-list="'+CSS.escape(list)+'"]':formId==='step-form'?'[data-goal="'+CSS.escape(goal)+'"]':'');focusEntry(content.querySelector(selector));}
 });
+let trackerRefreshPending=false;
+function refreshTrackerFromSync(){
+ const active=document.activeElement;
+ if(dialog.open||(content.contains(active)&&active.matches('input:not([type="checkbox"]),textarea,select'))){
+  trackerRefreshPending=true;
+  if(page==='checkin')updateFitnessView();
+  return;
+ }
+ render();
+}
+function flushTrackerRefresh(){if(trackerRefreshPending)refreshTrackerFromSync();}
+document.addEventListener('focusout',()=>setTimeout(flushTrackerRefresh,0));
+dialog.addEventListener('close',()=>setTimeout(flushTrackerRefresh,0));
 window.addEventListener('storage', event=>{
   if (event.key!==storageKey || !event.newValue) return;
   try {
@@ -1865,7 +1879,7 @@ window.addEventListener('storage', event=>{
     if (validState(parsed)) {
       data=parsed;
       applyColorTheme();
-      if (!content.contains(document.activeElement) || !document.activeElement.matches('input:not([type="checkbox"]),textarea')) render();
+      refreshTrackerFromSync();
     }
   } catch { storageError=true; }
 });
@@ -1940,7 +1954,7 @@ async function trackerPairWidget(){
  const token=trackerSession();if(!token||trackerSessionRole()==='device'){showTrackerSignIn();return;}
  trackerAuthBusy=true;
  try{
-  if(!cloudConnected){await syncTrackerCloud();if(!cloudConnected){toast('Sync your Life Tracker before generating a code.');return;}}
+  if(!cloudConnected){await syncTrackerCloud();if(!cloudConnected){if(cloudStatus.includes('session expired'))showTrackerSignIn();else toast('Sync your Life Tracker before generating a code.');return;}}
   const {code}=await trackerAuth('/devices/code',null,token);if(!/^[A-Za-z0-9_-]{43}$/.test(code))throw Error('Invalid pairing response.');
   if(!dialog.open)return;
   const panel=dialog.querySelector('[data-widget-pairing]');
@@ -1979,9 +1993,7 @@ function saveCloudResult(merged,revision,localBefore){
  data=next;
  if(changed||displayChanged){
    applyColorTheme();
-   const active=document.activeElement;
-   if(!dialog.open&&(!content.contains(active)||!active.matches('input:not([type="checkbox"]),textarea,select')))render();
-   else if(page==='checkin')updateFitnessView();
+   refreshTrackerFromSync();
  }
  return !sameValue(next,merged);
 }

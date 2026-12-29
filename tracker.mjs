@@ -217,15 +217,18 @@ const ratings = {
   daydreaming:['🟢','🙂','😐','😵‍💫','📱','Very little','A lot'],
 };
 const ratingValues = [1,3,5,8,10];
-const ratingPosition=(score,scale)=>10+80*(score-1)/(scale-1);
-const ratingFill=(score,scale)=>{const f=(score-1)/(scale-1),offset=8-16*f;return 'calc('+(f*100)+'% '+(offset<0?'-':'+')+' '+Math.abs(offset)+'px)';};
+// Native slider slots preserve all saved scores while placing the five emoji shortcuts at equal intervals.
+const ratingSlots=scale=>scale===5?[0,6,12,18,24]:[0,3,6,9,12,14,16,18,21,24];
+const ratingSlot=(score,scale)=>ratingSlots(scale)[score-1];
+const ratingScore=(slot,scale)=>ratingSlots(scale).reduce((best,pos,i,slots)=>Math.abs(pos-slot)<Math.abs(slots[best-1]-slot)?i+1:best,1);
+const ratingFill=(slot)=>{const f=slot/24,offset=8-16*f;return 'calc('+(f*100)+'% '+(offset<0?'-':'+')+' '+Math.abs(offset)+'px)';};
 function ratingCard(id,label,value,scale=10,storage='wellness') {
   const rating = ratings[id] ?? ['😣','🙁','😐','🙂','😄','Low','High'];
   const scores=scale===5?[1,2,3,4,5]:ratingValues;
   return `<div class="rating-card" data-rating-card="${id}" data-storage="${storage}">
     <div class="rating-title"><label for="rating-${id}">${esc(label)}</label><output for="rating-${id}" data-rating-output>${value==null?'Unrated':value+' / '+scale}</output></div>
-    <div class="rating-faces">${scores.map((score,index) => `<button type="button" data-action="emoji-rate" data-rating="${id}" data-value="${score}" style="--rating-position:${ratingPosition(score,scale)}%" aria-pressed="${value===score}" aria-label="${esc(label)}, ${score} out of ${scale}" title="${score} out of ${scale}">${rating[index]}</button>`).join('')}</div>
-    <input id="rating-${id}" type="range" name="${id}" min="1" max="${scale}" value="${value??Math.floor((scale+1)/2)}" data-rating="${id}" class="rating-range" style="--rating-fill:${ratingFill(value??Math.floor((scale+1)/2),scale)}" ${value==null?'aria-valuetext="Unrated"':''}>
+    <div class="rating-faces">${scores.map((score,index) => `<button type="button" data-action="emoji-rate" data-rating="${id}" data-value="${score}" aria-pressed="${value===score}" aria-label="${esc(label)}, ${score} out of ${scale}" title="${score} out of ${scale}">${rating[index]}</button>`).join('')}</div>
+    <input id="rating-${id}" type="range" name="${id}" min="0" max="24" step="1" value="${ratingSlot(value??Math.floor((scale+1)/2),scale)}" data-scale="${scale}" data-rating="${id}" class="rating-range" style="--rating-fill:${ratingFill(ratingSlot(value??Math.floor((scale+1)/2),scale))}" aria-valuetext="${value==null?'Unrated':value+' out of '+scale}">
     <div class="rating-scale"><span>${rating[5]}</span><span>${rating[6]}</span></div>
     <button type="button" class="rating-clear" data-action="clear-rating" data-rating="${id}" ${value==null?'hidden':''}>Clear rating</button>
   </div>`;
@@ -234,21 +237,21 @@ function setRating(id,value) {
   const card = content.querySelector('[data-rating-card="'+CSS.escape(id)+'"]');
   if (!card) return;
   const range = card.querySelector('input');
-  const scale = Number(range.max);
+  const scale = Number(range.dataset.scale);
   if (value!==null && (!Number.isInteger(value) || value<1 || value>scale)) return;
   const log = ensureDay();
   const values = log[card.dataset.storage] ??= {};
   const clear = card.querySelector('.rating-clear');
   if (value === null) {
     delete values[id];
-    range.value=Math.floor((scale+1)/2);
+    range.value=ratingSlot(Math.floor((scale+1)/2),scale);
     range.setAttribute('aria-valuetext','Unrated');
   } else {
     values[id]=value;
-    range.value=value;
+    range.value=ratingSlot(value,scale);
     range.setAttribute('aria-valuetext',value+' out of '+scale);
   }
-  range.style.setProperty('--rating-fill',ratingFill(Number(range.value),scale));
+  range.style.setProperty('--rating-fill',ratingFill(Number(range.value)));
   clear.hidden=value===null;
   card.querySelector('[data-rating-output]').textContent=value===null?'Unrated':value+' / '+scale;
   card.querySelectorAll('.rating-faces button').forEach(button=>button.setAttribute('aria-pressed',String(Number(button.dataset.value)===value)));
@@ -1404,6 +1407,13 @@ function restoreNextEntry(target,control){
   focusEntry(entryControls(root)[target.index]??control);
 }
 document.addEventListener('keydown',event=>{
+  const slider=event.target;
+  if(slider.type==='range'&&slider.dataset.rating&&['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End','PageUp','PageDown'].includes(event.key)){
+    event.preventDefault();
+    const scale=Number(slider.dataset.scale),score=ratingScore(slider.valueAsNumber,scale);
+    const next=event.key==='Home'?1:event.key==='End'?scale:score+(['ArrowRight','ArrowUp','PageUp'].includes(event.key)?1:-1);
+    setRating(slider.dataset.rating,Math.max(1,Math.min(scale,next)));return;
+  }
   if(event.key!=='Enter'||event.isComposing||event.ctrlKey||event.metaKey||event.altKey||event.repeat)return;
   const control=event.target;
   if(control.id==='theme-hex-code'){event.preventDefault();commitThemeColor(control.value);return;}
@@ -1673,7 +1683,7 @@ document.addEventListener('input', event=>{
   if(control.id==='theme-hex-code'){control.removeAttribute('aria-invalid');const hex=normalizeThemeHex(control.value);if(hex&&control.value.trim().replace(/^#/,'').length===6){const picker=dialog.querySelector('#theme-color-picker');if(picker)picker.value=hex;applyColorTheme(hex);}return;}
   const group=control.dataset.group;
   if (control.type==='range' && control.dataset.rating) {
-    setRating(control.dataset.rating,control.valueAsNumber);
+    setRating(control.dataset.rating,ratingScore(control.valueAsNumber,Number(control.dataset.scale)));
     return;
   }
   if (!group || control.type==='checkbox') return;

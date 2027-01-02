@@ -497,3 +497,15 @@ html::-webkit-scrollbar,body::-webkit-scrollbar,.log-jump::-webkit-scrollbar{dis
 .rating-range::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:16px;height:16px;border:0;border-radius:50%;background:var(--theme-accent);margin-top:-4px}
 .rating-range::-moz-range-track{height:8px;border:0;border-radius:999px;background:linear-gradient(to right,var(--theme-accent) 0 var(--rating-fill),var(--rating-track) var(--rating-fill) 100%)}
 .rating-range::-moz-range-thumb{box-sizing:border-box;width:16px;height:16px;border:0;border-radius:50%;background:var(--theme-accent)}
+
+/* The in-app journey logo follows the effective theme, without modifying PWA artwork. */
+.brand .brand-icon{filter:hue-rotate(var(--brand-hue-shift,0deg)) saturate(var(--brand-saturation,1));}
+.workspace-theme-toggle{display:flex;align-items:center;gap:10px;padding:12px 0;cursor:pointer;position:relative;font-size:.88rem;font-weight:650;}
+.workspace-theme-label{flex:1;min-width:0;}
+.workspace-theme-swatch{width:20px;height:20px;border:1px solid var(--line);border-radius:6px;flex:none;}
+.workspace-theme-toggle input{position:absolute;right:0;width:44px;height:28px;opacity:0;margin:0;cursor:pointer;}
+.workspace-theme-switch{width:44px;height:26px;border-radius:20px;background:var(--palette-d9e9de,#d9e9de);border:1px solid var(--line);flex:none;position:relative;pointer-events:none;}
+.workspace-theme-switch:after{content:'';position:absolute;top:3px;left:3px;width:18px;height:18px;background:white;border-radius:50%;box-shadow:0 1px 3px #0003;transition:transform .15s;}
+.workspace-theme-toggle input:checked+.workspace-theme-switch{background:var(--theme-accent);border-color:var(--theme-accent);}
+.workspace-theme-toggle input:checked+.workspace-theme-switch:after{transform:translateX(18px);}
+.workspace-theme-toggle input:focus-visible+.workspace-theme-switch{outline:2px solid var(--theme-accent);outline-offset:3px;}

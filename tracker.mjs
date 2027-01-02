@@ -55,7 +55,28 @@ function normalizeThemeHex(value){
   if(/^[0-9a-f]{3}$/i.test(v))return '#'+v.toLowerCase().split('').map(x=>x+x).join('');
   return null;
 }
-function activeColorTheme(){return normalizeThemeHex(data.colorTheme)||legacyThemeColors[data.colorTheme]||'#235a44';}
+const embedThemePrefKey='life-tracker-workspace-match-cloud-color-v1';
+// Match the previous muted purple appearance, independently of the shared tracker state.
+const workspaceDefaultColor='#3f4170';
+let embedThemeMemory=false;
+function cloudColorTheme(){return normalizeThemeHex(data.colorTheme)||legacyThemeColors[data.colorTheme]||'#235a44';}
+function embedMatchesCloud(){try{return localStorage.getItem(embedThemePrefKey)==='true'||(localStorage.getItem(embedThemePrefKey)===null&&embedThemeMemory);}catch{return embedThemeMemory;}}
+function activeColorTheme(){return workspaceEmbed&&!embedMatchesCloud()?workspaceDefaultColor:cloudColorTheme();}
+function updateEmbedThemeControls(){
+  if(!workspaceEmbed)return;
+  const toggle=dialog.querySelector('#workspace-match-cloud-color'),note=dialog.querySelector('#workspace-theme-note'),swatch=dialog.querySelector('[data-workspace-theme-swatch]');
+  if(toggle)toggle.checked=embedMatchesCloud();
+  if(note)note.textContent=embedMatchesCloud()?'Following the cloud app color ('+cloudColorTheme().toUpperCase()+').':'Using the original purple locally. Your cloud app color is unchanged.';
+  if(swatch)swatch.style.backgroundColor=activeColorTheme();
+}
+function setEmbedThemeMatch(value){
+  if(!workspaceEmbed)return;
+  embedThemeMemory=!!value;
+  let persisted=true;
+  try{localStorage.setItem(embedThemePrefKey,String(!!value));}catch{persisted=false;}
+  applyColorTheme();updateEmbedThemeControls();
+  if(!persisted){const note=dialog.querySelector('#workspace-theme-note');if(note)note.textContent+=' Browser storage is unavailable; this choice may reset on reload.';}
+}
 function themeHsl(hex){
   const [r,g,b]=[0,2,4].map(i=>parseInt(hex.slice(i,i+2),16)/255);
   const max=Math.max(r,g,b),min=Math.min(r,g,b),d=max-min,l=(max+min)/2;
@@ -66,6 +87,9 @@ function applyColorTheme(preview){
   const hex=normalizeThemeHex(preview)||activeColorTheme(),root=document.documentElement;
   root.removeAttribute('data-color-theme');
   const [h,s,l]=themeHsl(hex.slice(1)),[baseH,baseS,baseL]=themeHsl('235a44');
+  // Recolor only the on-screen journey artwork. Installed icons and favicons remain original.
+  root.style.setProperty('--brand-hue-shift',(h-270).toFixed(1)+'deg');
+  root.style.setProperty('--brand-saturation',s===0?'0':'1');
   for(const key of themePaletteKeys){
     const prop='--palette-'+key;
     if(hex==='#235a44'){root.style.removeProperty(prop);continue;}
@@ -83,10 +107,15 @@ function applyColorTheme(preview){
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content',getComputedStyle(document.body).backgroundColor);
 }
 function themePicker(){
+  if(workspaceEmbed){
+    const match=embedMatchesCloud(),hex=activeColorTheme();
+    return `<h3 class="section-divider">Workspace Tracker color</h3><p class="theme-caption">This setting only changes the embedded Tracker, not your standalone app or cloud data.</p><label class="workspace-theme-toggle"><span class="workspace-theme-swatch" data-workspace-theme-swatch style="background-color:${hex}" aria-hidden="true"></span><span class="workspace-theme-label">Match cloud app color</span><input type="checkbox" role="switch" id="workspace-match-cloud-color" ${match?'checked':''} aria-describedby="workspace-theme-note"><span class="workspace-theme-switch" aria-hidden="true"></span></label><p id="workspace-theme-note" class="theme-caption" role="status">${match?'Following the cloud app color ('+cloudColorTheme().toUpperCase()+').':'Using the original purple locally. Your cloud app color is unchanged.'}</p>`;
+  }
   const hex=activeColorTheme();
   return `<h3 class="section-divider">App color</h3><p class="theme-caption">Choose any color or enter a hex code. The app creates a matching, readable palette.</p><div class="custom-color-picker"><label class="field"><span>Choose color</span><input type="color" id="theme-color-picker" value="${hex}" aria-label="Choose app color"></label><label class="field"><span>Hex code</span><input type="text" id="theme-hex-code" value="${hex}" placeholder="#235A44" maxlength="7" spellcheck="false" autocomplete="off" autocapitalize="off" enterkeyhint="done" aria-describedby="theme-color-note"></label></div><div class="theme-color-actions"><small id="theme-color-note" class="theme-caption" role="status">Saved automatically.</small>${button('Apply','apply-theme','','button secondary')}</div>`;
 }
 function commitThemeColor(value){
+  if(workspaceEmbed)return false;
   const hex=normalizeThemeHex(value),field=dialog.querySelector('#theme-hex-code'),picker=dialog.querySelector('#theme-color-picker'),note=dialog.querySelector('#theme-color-note');
   if(!hex){field?.setAttribute('aria-invalid','true');if(note)note.textContent='Enter a valid 3- or 6-digit hex code.';applyColorTheme();return false;}
   const prior=data.colorTheme;data.colorTheme=hex;
@@ -1796,6 +1825,7 @@ document.addEventListener('input', event=>{
 });
 document.addEventListener('change', event=>{
   const control=event.target;
+  if(control.id==='workspace-match-cloud-color'){setEmbedThemeMatch(control.checked);return;}
   if(control.id==='theme-color-picker'||control.id==='theme-hex-code'){commitThemeColor(control.value);return;}
   if (control.id==='selected-date' && control.value && control.validity.valid) {
     selected=control.value; render(); return;
@@ -2084,6 +2114,7 @@ function saveCloudResult(merged,revision,localBefore){
  if(changed||!localStorage.getItem(storageKey))localStorage.setItem(storageKey,JSON.stringify(next));
  localStorage.setItem(activeBaselineKey(),JSON.stringify({revision,state:merged,syncedAt:Date.now()}));
  data=next;
+ if(workspaceEmbed)updateEmbedThemeControls();
  if(changed||displayChanged){
    applyColorTheme();
    refreshTrackerFromSync();
@@ -2166,6 +2197,17 @@ async function syncTrackerCloud(choice=''){
  }
 }
 window.addEventListener('storage',event=>{
+ if(workspaceEmbed&&event.key===embedThemePrefKey){embedThemeMemory=event.newValue==='true';applyColorTheme();updateEmbedThemeControls();}
+ if(workspaceEmbed&&event.key===storageKey&&event.newValue){
+   try{
+     const latest=JSON.parse(event.newValue);
+     if(validState(latest)){
+       // Follow only the shared color here; the regular cloud merge handles other fields.
+       if(latest.colorTheme===undefined)delete data.colorTheme;else data.colorTheme=latest.colorTheme;
+       applyColorTheme();updateEmbedThemeControls();
+     }
+   }catch{}
+ }
  if(event.key===trackerSessionKey||event.key==='workspace:session'){cloudConflict=null;cloudConnected=false;cloudQueuedChoice='';aiRequest?.controller.abort();aiRequest=null;queueAI();void syncTrackerCloud();}
  if(event.key===aiPrefsKey||event.key===aiCacheKey)queueAI();
  if(event.key===activeBaselineKey()&&!cloudBusy&&event.newValue){const baseline=cloudBaseline();if(baseline?.syncedAt&&sameValue(localTrackerSnapshot(),baseline.state)){cloudConflict=null;cloudConnected=true;setCloudStatus('Synced with Life Tracker · '+new Date(baseline.syncedAt).toLocaleString('en-CA',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}));}}

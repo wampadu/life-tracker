@@ -1,7 +1,7 @@
 // Only public app-shell resources are cached. Private API data and credentials are never cached here.
-const CACHE="life-tracker-shell-pwa-34";
+const CACHE="life-tracker-shell-pwa-35";
 const scope=new URL(self.registration.scope);
-const shell=["./","index.html","tracker.css?v=rating-pairing-34","tracker.mjs?v=shared-sync-34","tracker-sync.mjs?v=1","tracker-model.mjs?v=ongoing-notes-1","icons/journey-64.png","manifest.webmanifest?v=journey-1","icons/journey-192.png","icons/journey-512.png","pwa.js"];
+const shell=["./","index.html","tracker.css?v=rating-pairing-34","tracker.mjs?v=insight-banner-35","tracker-sync.mjs?v=1","tracker-model.mjs?v=ongoing-notes-1","icons/journey-64.png","manifest.webmanifest?v=journey-1","icons/journey-192.png","icons/journey-512.png","pwa.js"];
 const paths=new Set(shell.map(p=>new URL(p,scope).pathname));
 self.addEventListener('install',event=>{
   event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(shell.map(p=>new Request(new URL(p,scope),{cache:'reload'})))).then(()=>self.skipWaiting()));

@@ -124,18 +124,18 @@ function toast(message) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => text.classList.remove('visible'),2700);
 }
-function save() {
-  try {
-    localStorage.setItem(storageKey,JSON.stringify(data));
-    scheduleTrackerSync();
-    refreshDateDots();
-    storageError = false;
-    return true;
-  } catch {
-    storageError = true;
-    toast('This browser could not save your changes. Export a backup to keep them.');
+function save({quiet=false}={}) {
+  try {localStorage.setItem(storageKey,JSON.stringify(data));}
+  catch {
+    storageError=true;
+    if(!quiet)toast('This browser could not save your changes. Export a backup to keep them.');
     return false;
   }
+  storageError=false;
+  // UI or sync scheduling errors must not invalidate a successful storage write.
+  try{scheduleTrackerSync();}catch(error){console.warn('Tracker sync scheduling failed',error);}
+  try{refreshDateDots();}catch(error){console.warn('Tracker date refresh failed',error);}
+  return true;
 }
 function ensureDay() {
   return data.days[selected] ??= {};
@@ -331,8 +331,13 @@ function editBanner() {
       <button class="button secondary" type="button" data-reset-picture>Reset size and position</button>
       ${image?`<label class="observation"><input class="checkbox" type="checkbox" name="removeImage"> Remove picture</label>`:''}
     </div>
+    <p class="modal-note" data-banner-status role="status" aria-live="polite" hidden></p>
     ${modalActions()}`,'banner-form');
   const form=dialog.querySelector('#banner-form');
+  form.addEventListener('submit',event=>{
+    event.preventDefault();event.stopPropagation();
+    void saveBanner(form,Object.fromEntries(new FormData(form)));
+  });
   const editor=form.querySelector('.banner-editor'),preview=form.querySelector('.banner-preview');
   let source=image,objectUrl='',artwork,drag;
   const settings=()=>bannerSettings({zoom:form.elements.zoom.value,x:form.elements.x.value,y:form.elements.y.value});
@@ -377,48 +382,76 @@ function editBanner() {
   for(const type of ['pointerup','pointercancel','lostpointercapture'])preview.addEventListener(type,()=>{drag=undefined;});
   previewSource();
 }
-async function compressBannerPicture(file) {
-  if (!file.type.startsWith('image/')) throw new Error('Choose an image file.');
-  const url=URL.createObjectURL(file);
+async function compressBannerPicture(file,maxChars=180000) {
+  if(typeof file!=='string'&&file.type&&!file.type.startsWith('image/'))throw new Error('Choose an image file.');
+  const objectUrl=typeof file!=='string',url=objectUrl?URL.createObjectURL(file):file;
   try {
     const image=new Image();
-    image.src=url;
-    await image.decode();
+    await new Promise((resolve,reject)=>{
+      const timer=setTimeout(()=>reject(new Error('Picture took too long to load. Please try again.')),15000);
+      image.onload=()=>{clearTimeout(timer);resolve();};
+      image.onerror=()=>{clearTimeout(timer);reject(new Error('This picture could not be opened. Try a JPG or PNG.'));};
+      image.src=url;
+    });
+    if(!image.naturalWidth||!image.naturalHeight)throw new Error('This picture has no readable dimensions.');
     const scale=Math.min(1,1400/image.naturalWidth,1000/image.naturalHeight);
-    const canvas=document.createElement('canvas');
-    canvas.width=Math.max(1,Math.round(image.naturalWidth*scale));
-    canvas.height=Math.max(1,Math.round(image.naturalHeight*scale));
-    const ctx=canvas.getContext('2d');
-    ctx.fillStyle='#ffffff';ctx.fillRect(0,0,canvas.width,canvas.height);
-    ctx.drawImage(image,0,0,canvas.width,canvas.height);
-    for (const quality of [.82,.65,.45,.25]) {
-      const result=canvas.toDataURL('image/jpeg',quality);
-      if (bannerImage(result)) return result;
+    const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');
+    if(!ctx)throw new Error('Your browser could not prepare the picture.');
+    for(const shrink of [1,.8,.6,.45,.3,.2,.12]){
+      canvas.width=Math.max(1,Math.round(image.naturalWidth*scale*shrink));
+      canvas.height=Math.max(1,Math.round(image.naturalHeight*scale*shrink));
+      ctx.fillStyle='#ffffff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(image,0,0,canvas.width,canvas.height);
+      for(const quality of [.85,.72,.58,.42,.28]){
+        const result=canvas.toDataURL('image/jpeg',quality);
+        if(result.length<=maxChars&&bannerImage(result))return result;
+      }
     }
-    throw new Error('Picture is too large. Choose a smaller image.');
-  } finally { URL.revokeObjectURL(url); }
+    throw new Error('Picture is too large to save. Choose a smaller image.');
+  } finally {if(objectUrl)URL.revokeObjectURL(url);}
+}
+function clearRegenerableAIReports(){
+  // Only generated report caches, never logs, backups, sync baselines or credentials.
+  for(let i=localStorage.length-1;i>=0;i--){
+    const key=localStorage.key(i);
+    if(/^life-tracker-ai-cache-v\d+$/.test(key??''))localStorage.removeItem(key);
+  }
 }
 async function saveBanner(form,fields) {
-  const submit=form.querySelector('[type="submit"]');
-  if (submit.disabled) return;
-  submit.disabled=true;
+  const submit=form.querySelector('[type="submit"]'),status=form.querySelector('[data-banner-status]');
+  if(!submit||submit.disabled)return;
+  const report=message=>{if(status){status.hidden=false;status.textContent=message;}};
+  const current=()=>form.isConnected&&dialog.open;
+  submit.disabled=true;submit.textContent='Saving…';report('Preparing your banner…');
   try {
-    let image=fields.removeImage?'':bannerImage(data.logBanner?.image);
-    if (fields.bannerPicture?.size) image=await compressBannerPicture(fields.bannerPicture);
-    if (!form.isConnected || !dialog.open) return;
+    const remove=!!fields.removeImage,file=remove?null:fields.bannerPicture?.size?fields.bannerPicture:null;
+    let image=remove?'':bannerImage(data.logBanner?.image);
+    if(file)image=await compressBannerPicture(file);
+    if(!current())return;
     const title=String(fields.title??'').trim().slice(0,100);
-    const previous=data.logBanner;
-    if (title||image) data.logBanner={title,image,...bannerSettings(fields)};
-    else delete data.logBanner;
-    if (!save()) {
-      if (previous===undefined) delete data.logBanner; else data.logBanner=previous;
-      return;
+    const persist=()=>{
+      const previous=data.logBanner;
+      if(title||image)data.logBanner={title,image,...bannerSettings(fields)};
+      else delete data.logBanner;
+      if(save({quiet:true}))return true;
+      if(previous===undefined)delete data.logBanner;else data.logBanner=previous;
+      return false;
+    };
+    report('Saving your banner…');
+    let saved=persist();
+    if(!saved){try{clearRegenerableAIReports();}catch{}saved=persist();}
+    if(!saved&&image){
+      const original=file||image;
+      for(const maxChars of [65000,25000]){
+        report('Storage is tight. Optimizing your picture…');
+        image=await compressBannerPicture(original,maxChars);
+        if(!current())return;
+        if(persist()){saved=true;break;}
+      }
     }
-    dialog.close();
-    render();
-    toast('Banner saved.');
-  } catch(error) { toast(error.message || 'Could not open this picture.'); }
-  finally { submit.disabled=false; }
+    if(!saved){report('Your browser could not save the banner. Your existing data is unchanged. Export a backup or try a smaller picture.');return;}
+    dialog.close();render();toast('Banner saved.');
+  }catch(error){if(current())report(error.message||'Could not save this banner. Try another picture.');}
+  finally{submit.disabled=false;submit.textContent='Save';}
 }
 function customizeLog() {
   const items=logSections();
@@ -1165,8 +1198,8 @@ function annual() {
 }
 
 const aiEndpoint='https://life-tracker-insights.wendyampadu.workers.dev/insights';
-const aiCacheKey='life-tracker-ai-cache-v6',aiPrefsKey='life-tracker-ai-prefs-v1';
-const aiSections=[['achievements','Achievements','gift'],['time','Time utilization','calendar'],['journal','Journal reflections','book'],['habits','Habits and wellness trends','activity'],['goals','Goal progress','target'],['improvement','Areas for improvement','spark'],['recommendations','Recommendations','check']];
+const aiCacheKey='life-tracker-ai-cache-v7',aiPrefsKey='life-tracker-ai-prefs-v1';
+const aiSections=[['achievements','Achievements','gift'],['time','Time utilization','calendar'],['journal','Journal reflections','book'],['habits','Habits and wellness trends','activity'],['goals','Goal progress','target'],['progress','Areas where you improved','activity'],['improvement','Areas needing improvement','spark'],['recommendations','Recommendations','check']];
 let aiTimer=0,aiRequest=null,aiViewKey='',aiOpen=new Set(),aiFailures=new Map();
 const aiRead=(key,fallback)=>{try{return JSON.parse(localStorage.getItem(key)||'null')??fallback;}catch{return fallback;}};
 function aiPrefs(){const p=aiRead(aiPrefsKey,{});return {enabled:p.enabled!==false,notes:p.notes!==false};}
@@ -1206,8 +1239,8 @@ dialog.addEventListener('close',()=>{
  aiRequest?.controller.abort();aiRequest=null;aiViewKey='';aiOpen.clear();
 });
 function aiPayload(p,prefs){
- let clipped=0;const limit=p.yearly?700:2400;
- const text=(v,max=limit)=>{if(typeof v!=='string')return v;if(v.length>max){clipped++;return v.slice(0,max)+' [truncated]';}return v;};
+ // Keep full text; oversized reports are analyzed in batches.
+ const text=v=>v;
  const fields=obj=>Object.fromEntries(Object.entries(obj??{}).filter(([,v])=>typeof v==='string'&&v.trim()||typeof v==='number'||typeof v==='boolean').map(([k,v])=>[k,text(v)]));
  const dates=p.dates,byDay=[];
  for(const date of dates){
@@ -1235,7 +1268,7 @@ function aiPayload(p,prefs){
  const annualGoals=data.goals.filter(g=>g.year===p.period.slice(0,4)).map(g=>({name:text(g.name,300),description:text(g.description,500),currentDone:!!g.done,completedOn:g.completedOn??null,steps:g.steps.map(step=>({name:text(step.name,300),due:step.due,currentDone:!!step.done}))}));
  const current=p.period===(p.yearly?yearKey(today()):p.weekly?weekOf(today())[0]:monthKey(today()));
  const ongoing=prefs.notes&&current?text(ongoingNotesValue(),4000):'';
- return {period:p.period,through:p.end,coverage:{daysWithRecords:byDay.length,elapsedDays:dates.length,journalIncluded:prefs.notes,ongoingNotesAreUndated:true,truncatedFields:clipped},monthlyMetrics:groups,days:byDay,goals,annualGoals,...(ongoing?{currentOngoingNotes:ongoing}:{})};
+ return {period:p.period,through:p.end,coverage:{daysWithRecords:byDay.length,elapsedDays:dates.length,journalIncluded:prefs.notes,ongoingNotesAreUndated:true,truncatedFields:0},monthlyMetrics:groups,days:byDay,goals,annualGoals,...(ongoing?{currentOngoingNotes:ongoing}:{})};
 }
 const aiDigest=async value=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value))),x=>x.toString(16).padStart(2,'0')).join('');
 // Render only a small, escaped text-formatting subset. Model output is never trusted HTML.
@@ -1279,6 +1312,60 @@ function aiPaint(report,message){
 }
 dialog.addEventListener('toggle',event=>{const id=event.target.dataset?.aiSection;if(id){if(event.target.open)aiOpen.add(id);else aiOpen.delete(id);}},true);
 function queueAI(delay=250){clearTimeout(aiTimer);if(!aiPeriod()||!aiDialogActive()){aiRequest?.controller.abort();aiRequest=null;return;}aiTimer=setTimeout(()=>void refreshAI(),delay);}
+const aiByteLength=value=>new TextEncoder().encode(JSON.stringify(value)).length;
+const aiBatchLimit=850000;
+function aiEvidenceBatches(payload){
+  const empty=()=>({period:payload.period,through:payload.through,mode:'evidence',coverage:{...payload.coverage,daysWithRecords:0},monthlyMetrics:[],days:[],goals:[],annualGoals:[]});
+  const parts=[];let part=empty();
+  const push=()=>{
+    if(!part.days.length&&!part.goals.length&&!part.annualGoals.length&&!part.currentOngoingNotes)return;
+    part.coverage.daysWithRecords=part.days.length;parts.push(part);part=empty();
+  };
+  for(const key of ['days','goals','annualGoals']){
+    for(const item of payload[key]){
+      part[key].push(item);
+      if(aiByteLength(part)>aiBatchLimit){
+        part[key].pop();push();part[key].push(item);
+        if(aiByteLength(part)>aiBatchLimit)throw Error('One record is too large for the AI service. Please split that entry into shorter notes.');
+      }
+    }
+  }
+  if(payload.currentOngoingNotes){
+    part.currentOngoingNotes=payload.currentOngoingNotes;
+    if(aiByteLength(part)>aiBatchLimit){delete part.currentOngoingNotes;push();part.currentOngoingNotes=payload.currentOngoingNotes;}
+    if(aiByteLength(part)>aiBatchLimit)throw Error('The ongoing notes are too large for one AI request. Please split that entry.');
+  }
+  push();return parts;
+}
+async function aiFetchReport(payload,token,request){
+  const response=await fetch(aiEndpoint,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(payload),credentials:'omit',cache:'no-store',signal:AbortSignal.any([request.controller.signal,AbortSignal.timeout(90000)])});
+  if(!response.ok){const result=await response.json().catch(()=>({}));const err=Error(typeof result.error==='string'?result.error:'AI service unavailable');err.aiStatus=response.status;throw err;}
+  const result=await response.json(),report=result.report;
+  if(!report||!['summary',...aiSections.map(x=>x[0])].every(k=>typeof report[k]==='string'&&report[k].length>0&&report[k].length<=18000)){
+    const err=Error('The updated AI report format is not available yet. Reopen Insights after the service updates.');err.aiStatus=502;throw err;
+  }
+  return report;
+}
+async function aiAnalyze(payload,token,request,saved){
+  if(aiByteLength(payload)<=aiBatchLimit)return aiFetchReport(payload,token,request);
+  const batches=aiEvidenceBatches(payload),evidence=[];
+  for(let i=0;i<batches.length;i++){
+    if(request.controller.signal.aborted)throw Error('Report cancelled.');
+    aiPaint(saved?.report,'Analyzing records in full · batch '+(i+1)+' of '+batches.length+'…');
+    const batch=batches[i];batch.batch={number:i+1,total:batches.length};
+    if(i&&i%6===0)await new Promise((resolve,reject)=>{
+      const signal=request.controller.signal;
+      const abort=()=>{clearTimeout(timer);reject(Error('Report cancelled.'));};
+      const timer=setTimeout(()=>{signal.removeEventListener('abort',abort);resolve();},61000);
+      signal.addEventListener('abort',abort,{once:true});
+    });
+    evidence.push({batch:batch.batch,report:await aiFetchReport(batch,token,request)});
+  }
+  aiPaint(saved?.report,'Combining evidence and comparing trends…');
+  const synthesis={period:payload.period,through:payload.through,mode:'synthesis',coverage:payload.coverage,monthlyMetrics:payload.monthlyMetrics,days:[],goals:[],annualGoals:[],evidence};
+  if(aiByteLength(synthesis)>aiBatchLimit)throw Error('The evidence summary is too large to combine in one report.');
+  return aiFetchReport(synthesis,token,request);
+}
 async function refreshAI(){
  const p=aiPeriod(),target=aiDialogActive()?dialog.querySelector('[data-ai-report]'):null;if(!p||!target)return;
  const prefs=aiPrefs(),token=trackerSession();
@@ -1293,30 +1380,26 @@ async function refreshAI(){
  const key=owner+':'+p.period;
  if(aiViewKey!==key){aiViewKey=key;aiOpen.clear();}
  const cache=aiRead(aiCacheKey,{}),saved=cache[key],now=Date.now();
- const message=saved?'Updated '+new Date(saved.at).toLocaleString('en-CA'):'';
+ const coverage=payload.coverage.daysWithRecords+' of '+payload.coverage.elapsedDays+' elapsed days with included records · '+p.start+' to '+p.end;
+ const message=saved?'Updated '+new Date(saved.at).toLocaleString('en-CA')+' · '+coverage:coverage;
  if(saved?.digest===digest){aiPaint(saved.report,message);return;}
  if(saved&&now-saved.at<900000){aiPaint(saved.report,message+' · New records will be included in the next automatic update.');queueAI(900000-(now-saved.at)+1000);return;}
  if(aiRequest?.key===key&&aiRequest.digest===digest){if(saved)aiPaint(saved.report,message+' · Updating…');else aiPaint(null,'Gemini is preparing your summary…');return;}
  if((aiFailures.get(key)||0)>now){aiPaint(saved?.report,saved?message+' · Update temporarily unavailable.':'AI insights are not available yet. Check the private Gemini connection.');return;}
  aiRequest?.controller.abort();const request={key,digest,controller:new AbortController()};aiRequest=request;
- if(new TextEncoder().encode(raw).length>1000000){aiPaint(saved?.report,'This period has too much text for one report.');aiRequest=null;return;}
- aiPaint(saved?.report,saved?message+' · Updating…':'Gemini is preparing your summary…');
- const timeout=setTimeout(()=>request.controller.abort(),90000);
+ aiPaint(saved?.report,saved?message+' · Updating…':'Gemini is preparing your summary… · '+coverage);
  try{
-  const response=await fetch(aiEndpoint,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:raw,credentials:'omit',cache:'no-store',signal:request.controller.signal});
-  if(!response.ok){const result=await response.json().catch(()=>({}));const err=Error(typeof result.error==='string'?result.error:'AI service unavailable');err.aiStatus=response.status;throw err;}
-  const result=await response.json(),report=result.report;
-  if(!report||!['summary',...aiSections.map(x=>x[0])].every(k=>typeof report[k]==='string'&&report[k].length>0&&report[k].length<=18000))throw Error('Invalid summary');
+  const report=await aiAnalyze(payload,token,request,saved);
   if(aiRequest!==request||trackerSession()!==token||JSON.stringify(aiPrefs())!==JSON.stringify(prefs))return;
   const next=aiRead(aiCacheKey,{});next[key]={digest,report,at:Date.now()};
   const entries=Object.entries(next).sort((a,b)=>b[1].at-a[1].at).slice(0,24);try{localStorage.setItem(aiCacheKey,JSON.stringify(Object.fromEntries(entries)));}catch{}
-  if(aiPeriod()?.period===p.period)aiPaint(report,'Updated '+new Date().toLocaleString('en-CA')+(payload.coverage.truncatedFields?' · Some long notes were shortened for analysis.':''));
+  if(aiPeriod()?.period===p.period)aiPaint(report,'Updated '+new Date().toLocaleString('en-CA')+' · '+coverage+(aiByteLength(payload)>aiBatchLimit?' · Full records analyzed in batches.':''));
  }catch(error){
   if(aiRequest!==request)return;
   aiFailures.set(key,Date.now()+300000);
-  const reason=error.aiStatus===401?'Workspace session expired. Reconnect in Settings.':error.aiStatus?error.message:'AI connection unavailable. Retrying automatically.';
+  const reason=error.aiStatus===401?'Workspace session expired. Reconnect in Settings.':error.aiStatus?error.message:error.message||'AI connection unavailable. Retrying automatically.';
   if(aiPeriod()?.period===p.period){aiPaint(saved?.report,saved?message+' · '+reason:reason);queueAI(300000);}
- }finally{clearTimeout(timeout);if(aiRequest===request)aiRequest=null;}
+ }finally{if(aiRequest===request)aiRequest=null;}
 }
 
 function insights() {

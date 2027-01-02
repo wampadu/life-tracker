@@ -319,7 +319,7 @@ function bannerTitle() {
 }
 function bannerSettings(value={}) {
   const bound=(v,fallback,min,max)=>Number.isFinite(Number(v))&&v!==null&&v!==undefined?Math.max(min,Math.min(max,Number(v))):fallback;
-  return {zoom:bound(value.zoom,100,25,300),x:bound(value.x,0,-100,100),y:bound(value.y,0,-100,100)};
+  return {zoom:bound(value.zoom,100,25,300),x:bound(value.x,0,-100,100),y:bound(value.y,0,-100,100),transparency:bound(value.transparency,0,0,100)};
 }
 function attachBannerArtwork(element,source,initial) {
   if (!element || !source) return ()=>{};
@@ -356,7 +356,8 @@ function editBanner() {
     <div class="banner-editor" ${image?'':'hidden'}>
       <div class="banner-preview banner-drag-preview" role="img" aria-label="Live picture preview; drag to move the image"></div>
       <small>Drag the picture to move it. Smaller pictures repeat automatically.</small>
-      ${[['zoom','Picture size',25,300,'%'],['x','Move horizontally',-100,100,'%'],['y','Move vertically',-100,100,'%']].map(([id,label,min,max,unit])=>`<label class="banner-slider"><span>${label}<output data-banner-value="${id}">${bannerSettings(data.logBanner)[id]}${unit}</output></span><input type="range" name="${id}" min="${min}" max="${max}" step="1" value="${bannerSettings(data.logBanner)[id]}"></label>`).join('')}
+      ${[['zoom','Picture size',25,300,'%'],['x','Move horizontally',-100,100,'%'],['y','Move vertically',-100,100,'%'],['transparency','Overlay transparency',0,100,'%']].map(([id,label,min,max,unit])=>`<label class="banner-slider"><span>${label}<output data-banner-value="${id}">${bannerSettings(data.logBanner)[id]}${unit}</output></span><input type="range" name="${id}" min="${min}" max="${max}" step="1" value="${bannerSettings(data.logBanner)[id]}"></label>`).join('')}
+      <small>0% keeps the original colored overlay; 100% shows the picture without any overlay.</small>
       <button class="button secondary" type="button" data-reset-picture>Reset size and position</button>
       ${image?`<label class="observation"><input class="checkbox" type="checkbox" name="removeImage"> Remove picture</label>`:''}
     </div>
@@ -369,10 +370,11 @@ function editBanner() {
   });
   const editor=form.querySelector('.banner-editor'),preview=form.querySelector('.banner-preview');
   let source=image,objectUrl='',artwork,drag;
-  const settings=()=>bannerSettings({zoom:form.elements.zoom.value,x:form.elements.x.value,y:form.elements.y.value});
+  const settings=()=>bannerSettings({zoom:form.elements.zoom.value,x:form.elements.x.value,y:form.elements.y.value,transparency:form.elements.transparency.value});
   const update=()=>{
     const values=settings();
-    for(const id of ['zoom','x','y'])form.querySelector('[data-banner-value="'+id+'"]').textContent=values[id]+'%';
+    for(const id of ['zoom','x','y','transparency'])form.querySelector('[data-banner-value="'+id+'"]').textContent=values[id]+'%';
+    preview.style.setProperty('--banner-overlay-opacity',String(1-values.transparency/100));
     artwork?.(values);
   };
   const previewSource=()=>{
@@ -393,7 +395,7 @@ function editBanner() {
     previewSource();
   });
   form.elements.removeImage?.addEventListener('change',()=>{preview.style.visibility=form.elements.removeImage.checked?'hidden':'visible';});
-  for(const id of ['zoom','x','y'])form.elements[id].addEventListener('input',update);
+  for(const id of ['zoom','x','y','transparency'])form.elements[id].addEventListener('input',update);
   form.querySelector('[data-reset-picture]').addEventListener('click',()=>{
     form.elements.zoom.value=100;form.elements.x.value=0;form.elements.y.value=0;update();
   });
@@ -579,7 +581,7 @@ function checkin() {
   };
   const image=bannerImage(data.logBanner?.image);
   return `<section class="hero log-hero ${image?'has-banner-image':''}" aria-label="${esc(bannerTitle())}">
-    ${image?`<div class="banner-picture" aria-hidden="true"></div><div class="banner-shade" aria-hidden="true"></div>`:'' }
+    ${image?`<div class="banner-picture" aria-hidden="true"></div><div class="banner-shade" style="--banner-overlay-opacity:${1-bannerSettings(data.logBanner).transparency/100}" aria-hidden="true"></div>`:'' }
     <div class="hero-art" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><span class="art-dot"></span><span class="art-spark">${icon('spark',31)}</span></div>
     <div class="hero-content"><span class="hero-date">${icon('sun',16)} ${esc(pretty(selected,{weekday:'long',month:'long',day:'numeric'}))}</span>
       <h1>${esc(bannerTitle())}</h1></div>
